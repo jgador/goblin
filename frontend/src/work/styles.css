@@ -1023,8 +1023,9 @@ summary.work-disclosure {
 .workspace-breadcrumb strong { color: var(--ink); font-weight: 500; }
 .workspace-breadcrumb svg { width: 12px; height: 12px; }
 .workspace-header .header-actions { margin-inline-start: auto; }
-.inbox-header .header-actions { margin-inline-start: 0; min-width: 0; }
-.inbox-refresh { margin-inline-start: auto; }
+.board-header .header-actions { margin-inline-start: 0; min-width: 0; }
+.board-header .header-actions:empty { display: none; }
+.board-refresh { margin-inline-start: auto; }
 .workspace-refresh .refresh-trigger {
     width: auto;
     gap: 5px;
@@ -1104,7 +1105,7 @@ summary.work-disclosure {
 }
 
 .board-workspace {
-    position: relative; /* Contain the screen-reader labels in the inbox scroll area. */
+    position: relative; /* Contain the screen-reader labels in the board scroll area. */
     flex: 1;
     min-height: 0;
     overflow: auto;
@@ -1114,21 +1115,14 @@ summary.work-disclosure {
 .sidebar-projects { margin-block-end: 18px; }
 .sidebar-projects h2 { padding: 0 9px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .project-nav-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.project-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
-.project-mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--accent); }
-.project-mark svg { width: 22px; height: 22px; }
-.project-identity { min-width: 0; flex: 1 1 170px; }
-.project-identity h1 { font-size: clamp(26px, 4vw, 34px); line-height: 1.2; letter-spacing: -.04em; overflow-wrap: anywhere; }
-.project-identity p, .project-identity p span, .project-local { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.project-identity p span, .project-local { flex-wrap: nowrap; gap: 6px; }
-.project-identity p svg, .project-local svg { flex: none; width: 14px; height: 14px; }
-.project-settings { margin-inline-start: auto; }
-.project-board { margin-block-start: 30px; }
-.project-board > h2 { font-size: 17px; margin-block-end: 12px; }
-.project-board .board-lanes { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.project-board .board-lane { background: var(--accent); border-radius: 12px; padding: 8px; }
-.project-board .board-lane-heading { margin-bottom: 6px; border: 0; }
-.project-board .board-card { min-height: 6rem; }
+.project-details { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; margin-block-start: 4px; }
+.project-repository-details, .project-repository-details span, .project-local { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.project-repository-details { flex-wrap: wrap; column-gap: 14px; min-width: 0; }
+.project-repository-details svg, .project-local svg { width: 14px; height: 14px; }
+.project-settings { min-height: 44px; }
+.project-composer { margin: 0 0 20px; padding: 0; }
+.project-notice .connection-nudge { justify-content: flex-start; }
+.project-notice > p { margin-block-start: 6px; color: var(--muted); font-size: 13px; }
 .project-dialog {
     --project-dialog-gutter: clamp(16px, 5vw, 24px);
     --project-dialog-top: clamp(16px, 8dvh, 72px);
@@ -1183,38 +1177,33 @@ summary.work-disclosure {
 .track-project select { max-width: 22rem; }
 .project-selection { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .project-selection label { flex-basis: 100%; }
-@container (max-width: 680px) {
-    .project-board .board-lanes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@container (max-width: 410px) {
-    .project-board .board-lanes { grid-template-columns: minmax(0, 1fr); }
-}
 .board-inner {
     container-type: inline-size;
     max-width: 1280px;
     margin-inline: auto;
     padding: 32px clamp(16px, 4vw, 58px) 42px;
 }
+.board-intro { margin-block-end: 18px; }
 .board-heading {
-    margin-bottom: 18px;
     font-size: clamp(28px, 3vw, 34px);
     line-height: 1.15;
     letter-spacing: -.045em;
     font-weight: 500;
+    overflow-wrap: anywhere;
 }
 .board-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 18px; }
 .board-result-count { margin-inline-start: auto; text-align: right; }
 .board-count { color: var(--muted); font-size: 12px; }
-.inbox-search { display: flex; align-items: center; gap: 7px; flex: 1 1 165px; max-width: 270px; min-height: 44px; padding: 0 10px; border: 1px solid var(--control-border); border-radius: 8px; color: var(--muted); }
-.inbox-search input { appearance: none; flex: 1; min-width: 0; min-height: 30px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--ink); font-size: 16px; }
-.inbox-search svg { width: 15px; height: 15px; }
+.board-search { display: flex; align-items: center; gap: 7px; flex: 1 1 165px; max-width: 270px; min-height: 44px; padding: 0 10px; border: 1px solid var(--control-border); border-radius: 8px; color: var(--muted); }
+.board-search input { appearance: none; flex: 1; min-width: 0; min-height: 30px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--ink); font-size: 16px; }
+.board-search svg { width: 15px; height: 15px; }
 .board-attention:empty { display: none; }
 .board-attention button { min-height: 44px; white-space: nowrap; touch-action: manipulation; }
 .board-attention span { color: var(--muted); }
 
-.inbox-controls { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.inbox-status-control { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; }
-.inbox-status-control select { width: 10rem; min-height: 36px; padding-block: 5px; font-size: 13px; }
+.board-controls { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.board-status-control { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; }
+.board-status-control select { width: 10rem; min-height: 36px; padding-block: 5px; font-size: 13px; }
 :is(.board-layout, .work-changes-modes) { display: flex; align-items: center; gap: 2px; flex: none; }
 :is(.board-layout, .work-changes-modes) button {
     display: inline-flex;
@@ -1357,13 +1346,13 @@ summary.work-disclosure {
     .app-shell { --workspace-inline-padding: max(10px, env(safe-area-inset-left), env(safe-area-inset-right)); }
     .sidebar { width: min(280px, 88vw); padding-bottom: max(14px, env(safe-area-inset-bottom)); }
     .header-navigation .workspace-menu > summary { width: 40px; min-height: 40px; }
-    .inbox-header .header-actions { flex: 0 0 100%; }
+    .board-header .header-actions { flex: 0 0 100%; }
     .workspace-breadcrumb { display: none; }
-    .inbox-controls { flex: 0 0 100%; justify-content: flex-end; }
-    .inbox-status-control select { width: 11rem; font-size: 16px; }
+    .board-controls { flex: 0 0 100%; justify-content: flex-end; }
+    .board-status-control select { width: 11rem; font-size: 16px; }
     .board-inner { padding-top: 23px; padding-bottom: max(25px, env(safe-area-inset-bottom)); }
-    :is(.board-layout, .work-changes-modes) button, .inbox-status-control select { min-height: 44px; }
-    .inbox-status-control select { width: clamp(7rem, 44vw, 11rem); }
+    :is(.board-layout, .work-changes-modes) button, .board-status-control select { min-height: 44px; }
+    .board-status-control select { width: clamp(7rem, 44vw, 11rem); }
     .work-state, .review-decision { padding: 14px; }
     .work-state > .primary, .composer-chip { min-height: 44px; }
     .header-navigation > .icon-button, .selected-work-header .icon-button { min-width: 44px; min-height: 44px; }
@@ -1371,8 +1360,8 @@ summary.work-disclosure {
     .workspace-refresh .refresh-trigger, .refresh-options label, .refresh-menu button { min-height: 44px; }
 }
 @media (max-width: 395px) {
-    .inbox-controls { gap: 8px; }
-    .inbox-status-control select {
+    .board-controls { gap: 8px; }
+    .board-status-control select {
         padding-inline: 7px 24px;
         background-position: right 12px center, right 7px center;
     }

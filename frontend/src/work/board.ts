@@ -22,6 +22,11 @@ const listStatuses = {
 
 export type ListStatus = keyof typeof listStatuses;
 export type BoardLayout = "board" | "list";
+export type BoardPreferences = {
+    layout: BoardLayout;
+    listStatus: ListStatus;
+    search: string;
+};
 
 export function isListStatus(value: string): value is ListStatus {
     return Object.hasOwn(listStatuses, value);
@@ -132,14 +137,14 @@ function columns(items: readonly View[]) {
     </div>`;
 }
 
-export function renderInboxControls(
+export function renderBoardControls(
     layout: BoardLayout,
     listStatus: ListStatus,
 ) {
-    return `<div class="inbox-controls">
+    return `<div class="board-controls">
         ${
             layout === "list"
-                ? `<div class="inbox-status-control"><label for="inbox-status">Status</label><select id="inbox-status" class="field-control select-control">${Object.entries(
+                ? `<div class="board-status-control"><label for="board-status-filter">Status</label><select id="board-status-filter" class="field-control select-control">${Object.entries(
                       listStatuses,
                   )
                       .map(
@@ -156,17 +161,17 @@ export function renderInboxControls(
     </div>`;
 }
 
-type BoardInput = {
+type BoardInput = BoardPreferences & {
+    title: string;
     total: number;
     matches: readonly View[];
     loaded: boolean;
     workUnavailable: boolean;
-    listStatus: ListStatus;
-    layout: BoardLayout;
-    search: string;
+    project?: { details: string; composer: string };
 };
 
 export function renderBoard({
+    title,
     total,
     matches,
     loaded,
@@ -174,6 +179,7 @@ export function renderBoard({
     listStatus,
     layout,
     search,
+    project,
 }: BoardInput) {
     const shown =
         layout === "list" && listStatus !== "all"
@@ -193,13 +199,20 @@ export function renderBoard({
         : search.trim() && !matches.length
           ? "No work matches your search."
           : !total
-            ? "Create work to send Goblin a request."
+            ? project
+                ? "Run work to add it to this project."
+                : "Create work to send Goblin a request."
             : "No work matches this status.";
-    return `<section class="board-workspace" aria-labelledby="board-heading" data-scroll="board">
+    const filter = project ? "Filter project work" : "Filter inbox";
+    return `<section class="board-workspace" aria-labelledby="board-heading" data-scroll="${project ? "project" : "board"}">
         <div class="board-inner">
-            <h1 id="board-heading" class="board-heading" tabindex="-1">Work inbox</h1>
+            <div class="board-intro">
+                <h1 id="board-heading" class="board-heading" tabindex="-1">${e(title)}</h1>
+                ${project?.details ?? ""}
+            </div>
+            ${project?.composer ?? ""}
             <div class="board-tools">
-                <label class="inbox-search">${icon("search")}<span class="sr-only">Filter inbox</span><input id="inbox-search" type="search" placeholder="Filter inbox" value="${e(search)}" autocomplete="off"></label>
+                <label class="board-search">${icon("search")}<span class="sr-only">${filter}</span><input id="board-search" type="search" placeholder="${filter}" value="${e(search)}" autocomplete="off"></label>
                 <div class="board-attention">${attentionCount && !(layout === "list" && listStatus === "attention") ? `<button class="secondary" data-action="filter-attention">Needs attention <span>${attentionCount}</span></button>` : ""}</div>
                 <p class="board-result-count" role="status"><span class="board-count" ${loaded ? "" : "hidden"}>${count}</span></p>
             </div>
@@ -207,23 +220,12 @@ export function renderBoard({
                 ${loaded && layout === "board" ? columns(shown) : ""}
                 ${
                     !loaded || !shown.length
-                        ? `<div class="board-empty"><p role="status">${empty}</p>${loaded && search.trim() ? '<button class="text-button" data-action="clear-inbox-search">Clear filter</button>' : ""}</div>`
+                        ? `<div class="board-empty"><p role="status">${empty}</p>${loaded && search.trim() ? '<button class="text-button" data-action="clear-board-search">Clear filter</button>' : ""}</div>`
                         : layout === "list"
                           ? rows(shown)
                           : ""
                 }
             </div>
         </div>
-    </section>`;
-}
-
-export function renderProjectBoard(
-    matches: readonly View[],
-    loaded: boolean,
-    unavailable: boolean,
-) {
-    return `<section class="project-board" aria-labelledby="project-work-heading">
-        <h2 id="project-work-heading">Work</h2>
-        ${loaded ? columns(matches) : `<p role="status">${unavailable ? "Work unavailable" : "Loading work…"}</p>`}
     </section>`;
 }

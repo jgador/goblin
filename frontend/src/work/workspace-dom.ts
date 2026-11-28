@@ -52,11 +52,16 @@ export class WorkspaceDom {
     private refreshRegions(html: string, selectors: readonly string[]) {
         const next = document.createElement("template");
         next.innerHTML = html;
-        for (const selector of selectors) {
-            const existing = this.root.querySelector(selector)!;
-            const updated = next.content.querySelector(selector)!;
-            if (!existing.isEqualNode(updated)) existing.replaceWith(updated);
-        }
+        const regions = selectors.map((selector) => ({
+            existing: this.root.querySelector(selector),
+            updated: next.content.querySelector(selector),
+        }));
+        if (regions.some(({ existing, updated }) => !existing || !updated))
+            return false;
+        for (const { existing, updated } of regions)
+            if (existing && updated && !existing.isEqualNode(updated))
+                existing.replaceWith(updated);
+        return true;
     }
 
     private refreshHome(html: string, options: RenderOptions) {
@@ -87,6 +92,37 @@ export class WorkspaceDom {
         send.disabled = blocked || !options.draft.trim();
     }
 
+    private refreshBoard(html: string, options: RenderOptions) {
+        const project = options.context.startsWith("project:");
+        if (
+            !this.refreshRegions(html, [
+                ".sidebar-start",
+                ".sidebar-history",
+                ".workspace-notices",
+                ".board-attention",
+                ".board-count",
+                ".board-content",
+                ...(project
+                    ? [
+                          ".workspace-breadcrumb",
+                          ".board-heading",
+                          ".project-details",
+                          ".project-run",
+                          ".project-notice",
+                      ]
+                    : []),
+            ])
+        )
+            return false;
+        if (project) {
+            const reply =
+                this.root.querySelector<HTMLTextAreaElement>("#reply")!;
+            if (reply.value !== options.draft) reply.value = options.draft;
+            reply.disabled = options.sending;
+        }
+        return true;
+    }
+
     render(options: RenderOptions) {
         const { root } = this;
         const { changesPanel, changesPreview, changesReviewEntry } = options;
@@ -109,18 +145,18 @@ export class WorkspaceDom {
         const buttonRegion =
             activeButton?.closest<HTMLElement>("[data-scroll]")?.dataset.scroll;
         const sameContext = context === this.renderedContext;
-        const refreshInbox =
+        const refreshBoard =
             authenticated &&
             preserveMounted &&
             sameContext &&
-            context === "board" &&
-            !!root.querySelector(".board-workspace");
+            (context === "board" || context.startsWith("project:")) &&
+            !!root.querySelector(".board-content");
         const activeSelect = active?.closest("select");
-        // Inbox refreshes leave the Status picker mounted while updating the results.
+        // Board refreshes leave the Status picker mounted while updating the results.
         // Other pickers defer the render so polling cannot interrupt their interaction.
         if (
             ((activeSelect &&
-                !(refreshInbox && activeSelect.id === "inbox-status")) ||
+                !(refreshBoard && activeSelect.id === "board-status-filter")) ||
                 this.sliderDragging) &&
             sameContext &&
             authenticated &&
@@ -141,8 +177,8 @@ export class WorkspaceDom {
                               "work-model",
                               "work-effort",
                               "model-connection",
-                              "inbox-status",
-                              "inbox-search",
+                              "board-status-filter",
+                              "board-search",
                           ].includes(x.id),
                   )
                   .map((x) => [x.id, x.value] as const)
@@ -180,16 +216,7 @@ export class WorkspaceDom {
             root.querySelector(".home")
         )
             this.refreshHome(html, options);
-        else if (refreshInbox)
-            this.refreshRegions(html, [
-                ".sidebar-start",
-                ".sidebar-history",
-                ".workspace-notices",
-                ".board-attention",
-                ".board-count",
-                ".board-content",
-            ]);
-        else {
+        else if (!(refreshBoard && this.refreshBoard(html, options))) {
             // Keep live settings forms mounted across polling renders.
             settings?.detach();
             root.innerHTML = html;
@@ -254,10 +281,10 @@ export class WorkspaceDom {
                     b.getClientRects().length,
             );
             if (replacement) replacement.focus({ preventScroll: true });
-            else if (refreshInbox && activeButton?.matches(".board-entry"))
+            else if (refreshBoard && activeButton?.matches(".board-entry"))
                 this.root
                     .querySelector<HTMLElement>(
-                        '#inbox-status, .board-layout [aria-pressed="true"]',
+                        '#board-status-filter, .board-layout [aria-pressed="true"]',
                     )
                     ?.focus({ preventScroll: true });
         }

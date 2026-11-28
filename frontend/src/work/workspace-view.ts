@@ -7,15 +7,11 @@ import {
     WorkStatus,
 } from "../api/values.js";
 import { renderKnowledge } from "../knowledge/page.js";
+import type { GitRepositoryInfo } from "../settings/github.js";
 import { settingsHref, settingsSectionName } from "../settings/navigation.js";
 import { formatTimestamp as time } from "../settings/timezone.js";
-import {
-    renderBoard,
-    renderInboxControls,
-    renderProjectBoard,
-    workStatus,
-} from "./board.js";
-import type { BoardLayout, ListStatus } from "./board.js";
+import { renderBoard, renderBoardControls, workStatus } from "./board.js";
+import type { BoardPreferences } from "./board.js";
 import type { View, Work } from "./contracts.js";
 import { renderModelPicker } from "./model-picker.js";
 import type { WorkspaceNavigation } from "./navigation.js";
@@ -46,9 +42,13 @@ import { canGenerateWorkTitle } from "./workspace.js";
 
 type WorkspaceState = WorkspaceController["state"];
 
-function matchingWork(workspace: WorkspaceState, query: string) {
-    const { work, conversations, agents } = workspace;
-    return work
+function matchingWork(
+    workspace: WorkspaceState,
+    query: string,
+    items = workspace.work,
+) {
+    const { conversations, agents } = workspace;
+    return items
         .filter(
             ({ work }) =>
                 !query ||
@@ -155,9 +155,7 @@ type WorkspaceViewInput = {
     reviewedCheckpointId?: string;
     changesPreviewOpen: boolean;
     conversationsOpen: boolean;
-    listStatus: ListStatus;
-    boardLayout: BoardLayout;
-    inboxSearch: string;
+    board: BoardPreferences;
     refreshInterval: number;
     refreshIntervals: readonly number[];
     draft: string;
@@ -191,9 +189,7 @@ export function renderWorkspace(input: WorkspaceViewInput) {
         reviewedCheckpointId,
         changesPreviewOpen,
         conversationsOpen,
-        listStatus,
-        boardLayout,
-        inboxSearch,
+        board,
         refreshInterval,
         refreshIntervals,
         draft,
@@ -212,6 +208,7 @@ export function renderWorkspace(input: WorkspaceViewInput) {
     } = input;
     const { view, selected, activeChat, isDirectory } = navigation;
     const inbox = view === "board";
+    const boardView = inbox || view === "project";
     const {
         work,
         conversations,
@@ -360,7 +357,7 @@ export function renderWorkspace(input: WorkspaceViewInput) {
     function renderHeader() {
         const intervalLabel = (seconds: number) =>
             seconds ? `${seconds} seconds` : "Off";
-        const refresh = `<details id="workspace-refresh" class="workspace-refresh${inbox ? " inbox-refresh" : ""}">
+        const refresh = `<details id="workspace-refresh" class="workspace-refresh${boardView ? " board-refresh" : ""}">
             <summary id="workspace-refresh-trigger" class="icon-button refresh-trigger" aria-label="Auto-refresh interval, ${intervalLabel(refreshInterval)}" title="Auto-refresh interval">${icon("clock")}<span>${refreshInterval ? `${refreshInterval}s` : "Off"}</span>${icon("chevron", "refresh-chevron")}</summary>
             <div class="refresh-menu">
                 <fieldset><legend>Auto-refresh interval</legend>
@@ -404,12 +401,14 @@ export function renderWorkspace(input: WorkspaceViewInput) {
         const actions =
             view === "settings"
                 ? `<button class="text-button settings-return" data-action="return-settings">${icon("back")}Back to ${returnLabel}</button>`
-                : inbox
-                  ? renderInboxControls(boardLayout, listStatus)
+                : boardView
+                  ? inbox || project
+                      ? renderBoardControls(board.layout, board.listStatus)
+                      : ""
                   : !isDirectory
                     ? `${refresh}${changes}`
                     : "";
-        return `<header class="workspace-header${inbox ? " inbox-header" : ""}" ${(mobile && !sidebarCollapsed) || activityOpen ? "inert" : ""}>
+        return `<header class="workspace-header${boardView ? " board-header" : ""}" ${(mobile && !sidebarCollapsed) || activityOpen ? "inert" : ""}>
             ${
                 sidebarCollapsed
                     ? `<div class="header-navigation">
@@ -420,22 +419,28 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                     : ""
             }
             ${breadcrumb}
-            ${inbox ? refresh : ""}
+            ${boardView ? refresh : ""}
             <div class="header-actions">${actions}</div>
         </header>`;
     }
     function renderBoardView() {
+        if (view === "project" && !project)
+            return `<section class="board-workspace" aria-labelledby="board-heading"><div class="board-inner"><h1 id="board-heading" class="board-heading" tabindex="-1">Project</h1><p role="status">${connectionsLoaded ? "Project unavailable." : "Loading project…"}</p></div></section>`;
+        const items = project
+            ? work.filter((entry) => entry.projectId === project.id)
+            : work;
         return renderBoard({
-            total: work.length,
+            ...board,
+            title: project ? projectName(project.name) : "Work inbox",
+            total: items.length,
             matches: matchingWork(
                 workspace,
-                inboxSearch.trim().toLocaleLowerCase(),
+                board.search.trim().toLocaleLowerCase(),
+                items,
             ),
             loaded,
             workUnavailable,
-            listStatus,
-            layout: boardLayout,
-            search: inboxSearch,
+            project: project && renderProjectContents(project),
         });
     }
     function renderActivityPanel() {
@@ -444,9 +449,7 @@ export function renderWorkspace(input: WorkspaceViewInput) {
     function renderHome() {
         return `<section class="home" aria-labelledby="home-title"><div class="home-content"><h1 id="home-title" tabindex="-1">New work</h1>${composer("new", "Describe the work")}${connectionNoticeForTitle("new")}</div></section>`;
     }
-    function renderProject() {
-        if (!project)
-            return `<section class="board-workspace"><div class="board-inner"><p role="status">${connectionsLoaded ? "Project unavailable." : "Loading project…"}</p></div></section>`;
+    function renderProjectContents(project: GitRepositoryInfo) {
         const canRun =
             project.enabled &&
             canCreate &&
@@ -456,31 +459,23 @@ export function renderWorkspace(input: WorkspaceViewInput) {
             submission.sending ||
             submission.pending ||
             workUnavailable;
-        const projectWork = work.filter(
-            (entry) => entry.projectId === project.id,
-        );
-        return `<div class="board-workspace project-workspace" data-scroll="board"><div class="board-inner">
-            <header class="project-heading">
-                <span class="project-mark">${icon("folder")}</span>
-                <div class="project-identity">
-                    <h1 id="project-title" tabindex="-1">${e(projectName(project.name))}</h1>
-                    <p><span>${icon("github")}${e(project.name)}</span><span>${icon("branch")}${e(project.projectBaseBranch ?? project.defaultBranch)}</span></p>
-                </div>
+        return {
+            details: `<div class="project-details">
+                <p class="project-repository-details"><span>${icon("github")}${e(project.name)}</span><span>${icon("branch")}${e(project.projectBaseBranch ?? project.defaultBranch)}</span></p>
                 <button type="button" class="text-button project-settings" data-action="project-settings" aria-haspopup="dialog">${icon("settings")}Project settings</button>
-            </header>
-            <div class="composer-wrap"><form class="composer prompt-composer" data-form="project">
+            </div>`,
+            composer: `<div class="composer-wrap project-composer"><form class="composer prompt-composer" data-form="project">
                 <label for="reply" class="sr-only">Describe the work</label>
-                <textarea id="reply" name="reply" rows="2" maxlength="4000" placeholder="Describe the work…" required aria-describedby="composer-help" ${submission.sending ? "disabled" : ""}>${e(draft)}</textarea>
+                <textarea id="reply" name="reply" rows="1" maxlength="4000" placeholder="Describe the work…" required aria-describedby="composer-help" ${submission.sending ? "disabled" : ""}>${e(draft)}</textarea>
                 <div class="composer-footer">
                     <span class="project-local" id="composer-help">${icon("lock")}Changes stay local</span>
                     <button class="send send-message project-run" type="submit" aria-label="Run" title="Run" ${blocked ? 'data-blocked="true"' : ""} ${blocked || !draft.trim() ? "disabled" : ""}>${icon("up")}</button>
                 </div>
-            </form></div>
-            ${!project.enabled ? '<p role="status">GitHub access needs attention. Add this project again after connecting the account.</p>' : !canRun ? connectionNoticeForTitle("new") : ""}
-            ${renderProjectBoard(projectWork, loaded, workUnavailable)}
-        </div></div>`;
+            </form>
+            <div class="project-notice">${!project.enabled ? '<p role="status">GitHub access needs attention. Add this project again after connecting the account.</p>' : !canRun ? connectionNoticeForTitle("project") : ""}</div></div>`,
+        };
     }
-    function connectionNoticeForTitle(id: "new" | "chat") {
+    function connectionNoticeForTitle(id: "new" | "chat" | "project") {
         const showNotice =
             connectionsLoaded &&
             (connectionsUnavailable ||
@@ -491,9 +486,10 @@ export function renderWorkspace(input: WorkspaceViewInput) {
         const notice = disconnected
             ? "Codex is not connected."
             : `Codex · ${currentConnectionStatus(codexAvailability)}`;
+        const linkId = `${id === "project" ? id : `${id}-work`}-codex-settings`;
         return `<div class="connection-nudge" ${showNotice ? "" : "hidden"}>
                 <p role="status">${icon("wait")}${notice}</p>
-                <a id="${id === "new" ? "new-work-codex-settings" : "chat-work-codex-settings"}" href="${settingsHref("codex")}" data-action="settings-codex" data-settings-return-focus="${id === "new" ? "codex-connection-trigger" : "chat-work-codex-settings"}">${disconnected ? "Connect Codex" : "Open Codex settings"}${icon("arrow")}</a>
+                <a id="${linkId}" href="${settingsHref("codex")}" data-action="settings-codex" data-settings-return-focus="${id === "new" ? "codex-connection-trigger" : linkId}">${disconnected ? "Connect Codex" : "Open Codex settings"}${icon("arrow")}</a>
             </div>`;
     }
     function renderWorkTitle(work: Work) {
@@ -832,5 +828,5 @@ export function renderWorkspace(input: WorkspaceViewInput) {
     const modal = (mobile && !sidebarCollapsed) || activityOpen;
     return `<a class="skip-link" href="#main-content">Skip to main content</a><div class="app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}">${renderHeader()}${renderSidebar()}${mobile && !sidebarCollapsed ? '<button class="sidebar-backdrop" data-action="toggle-sidebar" aria-label="Close navigation" tabindex="-1"></button>' : ""}<main id="main-content" class="main-shell" tabindex="-1" ${modal ? "inert" : ""}>
             <div class="workspace-notices">${connectionNotice}${timezoneError ? `<div class="command-notice" role="status">${e(timezoneError)}</div>` : ""}${error ? `<div class="command-notice" role="alert">${e(error)}</div>` : ""}${submission.pending ? `<div class="command-notice" role="status">${submission.sending ? (submission.generatingTitle ? "Generating title…" : "Submitting…") : "Command unconfirmed. Inspect the saved state or resend this same command."}${!submission.sending ? button("resend", "Resend command") + button("dismiss", "Keep saved state") : ""}</div>` : ""}</div>
-            ${view === "settings" ? '<div id="settings-host"></div>' : view === "knowledge" ? renderKnowledge() : view === "chat" ? renderChat() : view === "work" ? (item ? renderSelectedWork(item) : `<p class="board-empty" role="status">${workUnavailable ? "Work unavailable." : "Loading work…"}</p>`) : view === "new" ? renderHome() : view === "project" ? renderProject() : renderBoardView()}</main>${renderActivityPanel()}${activityOpen ? '<button class="activity-backdrop" data-action="toggle-activity" aria-label="Close activity panel" tabindex="-1"></button>' : ""}</div>`;
+            ${view === "settings" ? '<div id="settings-host"></div>' : view === "knowledge" ? renderKnowledge() : view === "chat" ? renderChat() : view === "work" ? (item ? renderSelectedWork(item) : `<p class="board-empty" role="status">${workUnavailable ? "Work unavailable." : "Loading work…"}</p>`) : view === "new" ? renderHome() : renderBoardView()}</main>${renderActivityPanel()}${activityOpen ? '<button class="activity-backdrop" data-action="toggle-activity" aria-label="Close activity panel" tabindex="-1"></button>' : ""}</div>`;
 }

@@ -381,12 +381,126 @@ test("project settings save a new base branch while keeping the project composer
     await branch.fill("release/docs");
     await settings.getByRole("button", { name: "Save" }).click();
     await expect(settings).toBeHidden();
-    await expect(page.locator(".project-identity")).toContainText(
-        "release/docs",
-    );
+    await expect(page.getByText("release/docs", { exact: true })).toBeVisible();
     await expect(page.getByLabel("Describe the work")).toHaveValue(
         "Keep this project draft",
     );
+});
+
+test("project dashboard shares the inbox layouts with its own filters and draft", async ({
+    page,
+}) => {
+    await setup(page);
+    const timestamp = "2026-09-22T00:00:00Z";
+    const work = (
+        id: string,
+        title: string,
+        status: string,
+        projectId?: string,
+    ) => ({
+        version: "1",
+        projectId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        work: {
+            id,
+            title,
+            description: title,
+            status,
+            attempts: [],
+            history: [],
+            decisions: [],
+            results: [],
+            artifacts: [],
+        },
+    });
+    const items = [
+        work("11", "Check the release notes", "Ready", "1"),
+        work("12", "Review the landing page", "NeedsAttention", "1"),
+        work("21", "Check another project", "Completed", "2"),
+        work("30", "Check the inbox", "Ready"),
+    ];
+    await page.route("**/api/work", (route) => route.fulfill({ json: items }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/work?project=1");
+
+    const project = page.getByRole("region", { name: "project", exact: true });
+    const layout = page.getByRole("group", { name: "Work layout" });
+    const board = layout.getByRole("button", { name: "Board" });
+    const list = layout.getByRole("button", { name: "List" });
+    const search = project.getByRole("searchbox", {
+        name: "Filter project work",
+    });
+    const status = page.getByRole("combobox", { name: "Status", exact: true });
+    const draft = project.getByRole("textbox", { name: "Describe the work" });
+    await expect(board).toHaveAttribute("aria-pressed", "true");
+    await expect(project.locator(".board-lane-count")).toHaveText([
+        "1",
+        "0",
+        "1",
+        "0",
+    ]);
+    await expect(
+        project.getByText("2 work items", { exact: true }),
+    ).toBeVisible();
+    await expect(project.getByText("Check another project")).toHaveCount(0);
+    await expect(project.getByText("Check the inbox")).toHaveCount(0);
+    await page.screenshot({
+        path: test.info().outputPath("project-board.png"),
+    });
+
+    await draft.fill("Keep this project draft");
+    await project.getByRole("button", { name: /^Needs attention/ }).click();
+    await expect(status).toBeFocused();
+    await expect(status).toHaveValue("attention");
+    await expect(project.getByRole("listitem")).toHaveCount(1);
+    await status.selectOption("ready");
+    await search.fill("release");
+    await expect(
+        project.getByRole("button", { name: "Check the release notes" }),
+    ).toBeVisible();
+    await expect(draft).toHaveValue("Keep this project draft");
+
+    await page
+        .getByRole("link", { name: "another-project", exact: true })
+        .click();
+    await expect(board).toHaveAttribute("aria-pressed", "true");
+    await expect(
+        page.getByRole("searchbox", { name: "Filter project work" }),
+    ).toHaveValue("");
+    await expect(
+        page
+            .getByRole("region", { name: "another-project", exact: true })
+            .getByRole("button", { name: "Check another project" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Work inbox" }).click();
+    await expect(board).toHaveAttribute("aria-pressed", "true");
+    await expect(
+        page.getByRole("searchbox", { name: "Filter inbox" }),
+    ).toHaveValue("");
+
+    await page.getByRole("link", { name: "project", exact: true }).click();
+    await expect(list).toHaveAttribute("aria-pressed", "true");
+    await expect(status).toHaveValue("ready");
+    await expect(search).toHaveValue("release");
+    await expect(draft).toHaveValue("Keep this project draft");
+    const item = project.getByRole("button", {
+        name: "Check the release notes",
+    });
+    await item.click();
+    await page.getByRole("link", { name: "Back to project" }).click();
+    await expect(item).toBeFocused();
+
+    await page.setViewportSize({ width: 320, height: 844 });
+    await expect(list).toHaveAttribute("aria-pressed", "true");
+    for (const region of [page.locator(".workspace-header"), project]) {
+        expect(
+            await region.evaluate((el) => el.scrollWidth - el.clientWidth),
+        ).toBeLessThanOrEqual(0);
+    }
+    await page.screenshot({
+        path: test.info().outputPath("project-list-narrow.png"),
+    });
 });
 
 test("Add project keeps its controls visible and supports keyboard repository selection", async ({

@@ -8,8 +8,10 @@ attempts, Git checkpoints, and PVCs.
 ## Using Work
 
 Connect GitHub in Settings, then use **Add project** in the sidebar. Search the
-repository suggestions or enter the full `owner/repository` name. Each project shows
-the same four Work lanes and has its own composer.
+repository suggestions or enter the full `owner/repository` name. Each project has the
+same **Board**, **List**, and status controls as Work inbox. **Filter project work**
+searches that project's items. The project remembers its layout, filter text, and List
+status as you move between pages.
 Describe the work and select the circular **Run** button to create and queue it.
 The project supplies the repository and base branch. Changes stay local during the run.
 Use **Project settings** to set the base branch for new Work.

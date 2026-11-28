@@ -18,7 +18,7 @@ import {
 } from "../settings/timezone.js";
 import { TimeZoneSetup } from "../settings/timezone-picker.js";
 import { isListStatus } from "./board.js";
-import type { BoardLayout, ListStatus } from "./board.js";
+import type { BoardPreferences } from "./board.js";
 import { WorkChangesPanel } from "./changes.js";
 import { CommandSubmission } from "./command-submission.js";
 import type { PendingCommand } from "./command-submission.js";
@@ -128,10 +128,19 @@ try {
     // Use the default when browser storage is unavailable.
 }
 let activityOpen = false,
-    conversationsOpen = navigation.view === "chat",
-    listStatus: ListStatus = "all",
-    boardLayout: BoardLayout = "board",
-    inboxSearch = "";
+    conversationsOpen = navigation.view === "chat";
+const defaultBoard: BoardPreferences = {
+    layout: "board",
+    listStatus: "all",
+    search: "",
+};
+const boards = new Map<string, BoardPreferences>();
+function boardPreferences() {
+    return boards.get(navigation.activeProject) ?? defaultBoard;
+}
+function updateBoardPreferences(changes: Partial<BoardPreferences>) {
+    boards.set(navigation.activeProject, { ...boardPreferences(), ...changes });
+}
 let searchOpener: HTMLElement | undefined;
 let searchMarkup = "";
 let activityOpener = "show-activity";
@@ -305,10 +314,11 @@ function forgetWorkspace() {
     trackedProjects.clear();
     pendingContext = undefined;
     titleEdit = undefined;
-    listStatus = "all";
+    const inboxLayout = boards.get("")?.layout ?? defaultBoard.layout;
+    boards.clear();
+    boards.set("", { ...defaultBoard, layout: inboxLayout });
     closeSearch(false);
     closeProjectDialog();
-    inboxSearch = "";
     modelCatalogs.clear();
     modelSelections.clear();
     modelPickerOpen = false;
@@ -674,7 +684,7 @@ function closeActivity() {
 
 function focusDestination() {
     root.querySelector<HTMLElement>(
-        "#settings-title, .directory-heading h1, #work-title-heading, #chat-title, #board-heading, #home-title, #project-title",
+        "#settings-title, .directory-heading h1, #work-title-heading, #chat-title, #board-heading, #home-title",
     )?.focus();
 }
 
@@ -999,9 +1009,7 @@ function render(preserveMounted = false, forceSelect = false) {
                 reviewedCheckpointId: workChanges.reviewedCheckpointId,
                 changesPreviewOpen: workChanges.isPreviewing,
                 conversationsOpen,
-                listStatus,
-                boardLayout,
-                inboxSearch,
+                board: boardPreferences(),
                 refreshInterval,
                 refreshIntervals,
                 draft,
@@ -1171,9 +1179,12 @@ document.addEventListener("click", async (event) => {
     const action = target.dataset.action,
         value = target.dataset.value;
     if (action === "select-project" && target.dataset.id) {
+        const returning =
+            navigation.view === "work" &&
+            current()?.projectId === target.dataset.id;
         navigate("project", target.dataset.id);
         render();
-        focusDestination();
+        focusBoard(returning);
         return;
     }
     if (action === "add-project" || action === "project-settings") {
@@ -1305,21 +1316,20 @@ document.addEventListener("click", async (event) => {
         return;
     }
     if (action === "board-layout" && (value === "board" || value === "list")) {
-        boardLayout = value;
+        updateBoardPreferences({ layout: value });
         render();
         return;
     }
     if (action === "filter-attention") {
-        boardLayout = "list";
-        listStatus = "attention";
+        updateBoardPreferences({ layout: "list", listStatus: "attention" });
         render();
-        document.getElementById("inbox-status")?.focus();
+        document.getElementById("board-status-filter")?.focus();
         return;
     }
-    if (action === "clear-inbox-search") {
-        inboxSearch = "";
+    if (action === "clear-board-search") {
+        updateBoardPreferences({ search: "" });
         render();
-        document.getElementById("inbox-search")?.focus();
+        document.getElementById("board-search")?.focus();
         return;
     }
     if (action === "view-outputs") {
@@ -1710,9 +1720,9 @@ document.addEventListener("input", (event) => {
     }
     if (
         event.target instanceof HTMLInputElement &&
-        event.target.id === "inbox-search"
+        event.target.id === "board-search"
     ) {
-        inboxSearch = event.target.value;
+        updateBoardPreferences({ search: event.target.value });
         render(true);
     }
 });
@@ -1736,8 +1746,8 @@ document.addEventListener("change", (event) => {
     }
     if (event.target instanceof HTMLSelectElement) {
         const { id, value } = event.target;
-        if (id === "inbox-status" && isListStatus(value)) {
-            listStatus = value;
+        if (id === "board-status-filter" && isListStatus(value)) {
+            updateBoardPreferences({ listStatus: value });
             render(true);
             return;
         }
@@ -1932,7 +1942,7 @@ window.addEventListener("popstate", () => {
     const fromWork = navigation.view === "work";
     navigate(view, id, "restore");
     render();
-    if (view === "board") {
+    if (view === "board" || view === "project") {
         focusBoard(fromWork);
         return;
     }
