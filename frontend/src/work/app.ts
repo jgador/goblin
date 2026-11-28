@@ -27,6 +27,7 @@ import type {
     ModelSelectionPayload,
     SelectedWorkAction,
     Work,
+    WorkspaceCheckpoint,
 } from "./contracts.js";
 import { ComposerDrafts } from "./drafts.js";
 import type { DraftSnapshot } from "./drafts.js";
@@ -49,8 +50,10 @@ import {
 } from "./repository-setup.js";
 import {
     reviewableResult,
+    runCheckpoint,
     type RunDiagnostic,
     type RunDiagnostics,
+    type WorkCheckpoints,
 } from "./surface.js";
 import { canGenerateWorkTitle, WorkspaceController } from "./workspace.js";
 import { WorkspaceDom } from "./workspace-dom.js";
@@ -63,6 +66,7 @@ const navigation = new WorkspaceNavigation();
 const drafts = new ComposerDrafts();
 const repositoryDrafts = new RepositoryDrafts();
 const runDiagnostics = new Map<string, RunDiagnostics>();
+const workCheckpoints = new Map<string, WorkCheckpoints>();
 const root = document.querySelector<HTMLDivElement>("#app")!;
 const searchDialog =
     document.querySelector<HTMLDialogElement>("#workspace-search")!;
@@ -262,6 +266,7 @@ function api<T>(path: string, body?: unknown) {
 
 function forgetWorkspace() {
     runDiagnostics.clear();
+    workCheckpoints.clear();
     workChanges.setWork();
     workspace.reset();
     activeRefresh = undefined;
@@ -520,18 +525,24 @@ function navigate(
 }
 
 function closeChanges() {
-    const wasReviewing = workChanges.isOpen;
-    workChanges.close();
-    if (wasReviewing) render(false, true);
-    const trigger = document.getElementById("show-changes");
-    trigger?.setAttribute("aria-expanded", "false");
-    trigger?.focus();
+    workChanges.hide();
+    render(false, true);
+    document.getElementById("show-changes")?.focus();
 }
 
 function closeDiff() {
-    if (!workChanges.closeReview()) return;
+    const opener = workChanges.closeReview();
+    if (!opener) return;
     render(false, true);
-    workChanges.focusReviewEntry();
+    const resultEntry = workChanges.resultEntry;
+    if (
+        opener === resultEntry.id &&
+        resultEntry.isConnected &&
+        !resultEntry.hidden
+    )
+        resultEntry.focus({ preventScroll: true });
+    else if (workChanges.isPreviewing) workChanges.focusReviewEntry();
+    else document.getElementById("show-changes")?.focus();
 }
 
 function openSearch(trigger = document.activeElement) {
@@ -708,18 +719,14 @@ function render(preserveMounted = false, forceSelect = false) {
         work.attempts.some((entry) => entry.target.repository?.grant)
             ? work.id
             : undefined;
-    const checkpointFor = (run: Work["attempts"][number]) =>
-        run.checkpointId ??
-        run.priorTurns?.findLast((turn) => turn.checkpointId)?.checkpointId;
     const savedRun = changesWorkId
-        ? work?.attempts.findLast(checkpointFor)
+        ? work?.attempts.findLast(runCheckpoint)
         : undefined;
     const latestRun = work?.attempts.at(-1);
     const review = reviewableResult(work);
     workChanges.setWork(
         changesWorkId,
-        savedRun && checkpointFor(savedRun),
-        !!review,
+        savedRun && runCheckpoint(savedRun),
         work?.attempts.map((run) => run.id),
         savedRun?.id,
         !!latestRun?.target.repository &&
@@ -746,6 +753,8 @@ function render(preserveMounted = false, forceSelect = false) {
         changesPreview: workChanges.isPreviewing
             ? workChanges.preview
             : undefined,
+        changesReviewEntry:
+            review && changesWorkId ? workChanges.resultEntry : undefined,
         draft,
         ...submissionState,
         creationUnavailable:
@@ -793,6 +802,7 @@ function render(preserveMounted = false, forceSelect = false) {
                 titleEdit,
                 canExecute: !!work && modelCanSubmit(work),
                 diagnostics: runDiagnostics,
+                checkpoints: work && workCheckpoints.get(work.id),
                 model: choice && {
                     choice,
                     ...modelCatalogs.get(choice.connectionId),
@@ -880,6 +890,48 @@ function setModelEffort(value: string, updateOnly = false) {
             !w || !modelCanSubmit(w) || commandActive || !!submission.pending;
 }
 const openHeaderMenus = "#workspace-menu[open], #workspace-refresh[open]";
+root.addEventListener(
+    "toggle",
+    async (event) => {
+        const disclosure = event.target;
+        if (
+            !(disclosure instanceof HTMLDetailsElement) ||
+            !disclosure.open ||
+            !disclosure.id.startsWith("checkpoint-")
+        )
+            return;
+        const workId = current()?.work.id;
+        if (!workId) return;
+        const existing = workCheckpoints.get(workId);
+        const id = disclosure.id.slice("checkpoint-".length);
+        if (
+            existing === "loading" ||
+            existing === "unavailable" ||
+            existing?.some((checkpoint) => checkpoint.id === id)
+        )
+            return;
+        const session = workspace.signal;
+        workCheckpoints.set(workId, "loading");
+        render();
+        try {
+            const { checkpoints } = await api<{
+                checkpoints: WorkspaceCheckpoint[];
+            }>(`/api/work/${encodeURIComponent(workId)}/workspace`);
+            if (!session.aborted)
+                workCheckpoints.set(
+                    workId,
+                    checkpoints.some((checkpoint) => checkpoint.id === id)
+                        ? checkpoints
+                        : "unavailable",
+                );
+        } catch {
+            if (!session.aborted) workCheckpoints.set(workId, "unavailable");
+        } finally {
+            if (!session.aborted && current()?.work.id === workId) render();
+        }
+    },
+    true,
+);
 function closeHeaderMenusOutside(target: Element) {
     for (const menu of root.querySelectorAll<HTMLDetailsElement>(
         openHeaderMenus,
@@ -1161,7 +1213,7 @@ document.addEventListener("click", async (event) => {
         return;
     }
     if (action === "review-diff") {
-        if (workChanges.openReview()) {
+        if (await workChanges.openReview(target.id)) {
             render(false, true);
             workChanges.focus();
         }

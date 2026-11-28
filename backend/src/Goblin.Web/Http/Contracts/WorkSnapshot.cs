@@ -63,9 +63,13 @@ public sealed class WorkSnapshot
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public GitRepositoryEffect[]? GitEffects { get; init; }
 
-    public static WorkSnapshot From(Goblin.Core.Work.WorkSnapshot value) => WithGitEffects(value, null);
+    [JsonPropertyName("repositoryCandidates")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? RepositoryCandidates { get; init; }
 
-    internal static WorkSnapshot WithGitEffects(Goblin.Core.Work.WorkSnapshot value, GitRepositoryEffect[]? effects) =>
+    public static WorkSnapshot From(Goblin.Core.Work.WorkSnapshot value) => WithRepositoryDetails(value, null, null);
+
+    internal static WorkSnapshot WithRepositoryDetails(Goblin.Core.Work.WorkSnapshot value, GitRepositoryEffect[]? effects, string[]? candidates) =>
         new()
         {
             SchemaVersion = value.SchemaVersion,
@@ -84,7 +88,8 @@ public sealed class WorkSnapshot
             Workspace = value.Workspace is null ? null : WorkWorkspace.From(value.Workspace),
             GitRepositoryRequest = value.GitRepositoryRequest is null ? null : WorkGitRepositoryRequest.From(value.GitRepositoryRequest),
             GitRepositoryAuthorization = value.GitRepositoryAuthorization is null ? null : GitRepositoryAuthorization.From(value.GitRepositoryAuthorization),
-            GitEffects = effects
+            GitEffects = effects,
+            RepositoryCandidates = candidates
         };
 }
 

@@ -79,6 +79,7 @@ export type Work = {
     workspace?: { repository: string };
     repositoryRequest?: WorkGitRepositoryRequest;
     repositoryAuthorization?: GitRepositoryAuthorization;
+    repositoryCandidates?: string[];
     gitEffects?: {
         attemptId: string;
         operation: "publish" | "pull-request";
@@ -117,6 +118,15 @@ export type Work = {
         attemptId?: string;
         createdAt?: string;
     }[];
+};
+export type WorkspaceCheckpoint = {
+    id: string;
+    attemptId: string;
+    turnNumber: number;
+    repository: string;
+    branch: string;
+    commitSha: string;
+    createdAt: string;
 };
 export type View = {
     version: string;

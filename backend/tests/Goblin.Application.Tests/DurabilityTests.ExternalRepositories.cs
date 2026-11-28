@@ -1,5 +1,10 @@
+using System;
+using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Goblin.Application.GitRepositories;
 using Goblin.Application.Work;
 using Goblin.Contracts;
 using Goblin.Contracts.Conversations;
@@ -32,6 +37,80 @@ public sealed partial class DurabilityTests
         await store.AcceptAsync(RepositoryMessage("19.000001", "link " + code.Code), default);
         Assert.Equal(ExternalReplyKind.LinkConfirmationRequired, (await store.ProcessNextAsync(RepositorySlack, default))!.Kind);
         await store.ConfirmLinkAsync(RepositorySlack, "owner-session", code.Id, default);
+    }
+
+    [DatabaseFact]
+    public async Task PublishedBranchSurvivesDraftFailureAfterSandboxExitAndRetryRequiresApproval()
+    {
+        await using PersistentSandboxTests.ControlPlane sandbox = await PersistentSandboxTests.ControlPlane.StartAsync();
+        await using Fixture fixture = await Fixture.CreateAsync(sandbox: sandbox);
+        await EnableHandoffGitRepository(fixture);
+        WorkView work = await fixture.StartGitRepositoryWork("owner/repo", publish: true, pullRequest: true);
+        long id = work.Work.Id, run = work.Work.Attempts[^1].Id;
+        GitRepositoryBroker broker = fixture.Host.Services.GetRequiredService<GitRepositoryBroker>();
+        GitRepositoryOperationStore operations = fixture.Host.Services.GetRequiredService<GitRepositoryOperationStore>();
+
+        async Task<long> Submit(GitRepositoryOperationKind kind)
+        {
+            long operation = await broker.ReserveOperationIdAsync(run, default);
+            await broker.EnqueueAsync(run, operation, kind, new MemoryStream([1, 2, 3]), default);
+            return operation;
+        }
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        CancellationToken token = deadline.Token;
+        // A claim commits before the sandbox is visible.
+        string pod = $"/api/v1/namespaces/agents/pods/work-{id}";
+        while (!sandbox.Resources.ContainsKey(pod)) await Task.Delay(25, token);
+        long publish = await Submit(GitRepositoryOperationKind.Publish);
+        while ((await broker.StatusAsync(run, publish, token)).State != GitRepositoryOperationState.Succeeded)
+            await Task.Delay(25, token);
+
+        var prStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var podExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Remote.Execute = async cancellation =>
+        {
+            prStarted.TrySetResult();
+            await podExited.Task.WaitAsync(cancellation);
+            throw new IOException("Draft pull request response lost");
+        };
+        long pull = await Submit(GitRepositoryOperationKind.PullRequest);
+        try
+        {
+            await prStarted.Task.WaitAsync(token);
+            sandbox.CompletePod(id);
+        }
+        finally { podExited.TrySetResult(); }
+        work = await fixture.Until(id, current => current.Work.Attention?.Reason == AttentionReason.UncertainExecution);
+        Assert.Equal(AttemptStatus.Uncertain, Assert.Single(work.Work.Attempts).Status);
+        Assert.Collection(await operations.EffectsAsync([id], token),
+            effect => { Assert.Equal("publish", effect.Operation); Assert.Equal(GitRepositoryOperationState.Succeeded, effect.State); },
+            effect => { Assert.Equal("pull-request", effect.Operation); Assert.Equal(GitRepositoryOperationState.Uncertain, effect.State); });
+        await fixture.Apply(new(NextId(), id, WorkAction.Reconcile) { ExpectedVersion = work.Version });
+        work = await fixture.Until(id, current => current.Work.History.Any(item => item.Kind == WorkEventKind.ReconciliationChecked));
+        Assert.Contains("still unresolved", Assert.Single(work.Work.History, item => item.Kind == WorkEventKind.ReconciliationChecked).Text);
+
+        // Supply observed previous-boot evidence to exercise the real publisher's
+        // watchdog decision without waiting for its five-minute upper bound.
+        string directory = fixture.Host.Services.GetRequiredService<GitRepositoryBrokerOptions>().Directory;
+        string marker = Path.Combine(directory, pull.ToString(CultureInfo.InvariantCulture) + ".external");
+        await File.WriteAllLinesAsync(marker + ".fixture", ["previous-fixture-boot", "0"], token);
+        File.Move(marker + ".fixture", marker, overwrite: true);
+        await fixture.Reconcile(id, run);
+        work = await fixture.Until(id, current => current.Work.Attention?.Reason == AttentionReason.Failure &&
+            current.Work.Attempts[^1].CleanupPending == false);
+        Assert.Equal(AttemptStatus.Failed, Assert.Single(work.Work.Attempts).Status);
+        Assert.Contains(work.Work.History, item => item.Kind == WorkEventKind.ExecutionStopped);
+        Assert.Empty(work.Work.Results);
+        Assert.Null(work.Work.Attempts[^1].CheckpointId);
+        Assert.Collection(await operations.EffectsAsync([id], token),
+            effect => { Assert.Equal(run, effect.AttemptId); Assert.Equal(GitRepositoryOperationState.Succeeded, effect.State); },
+            effect => { Assert.Equal(run, effect.AttemptId); Assert.Equal(GitRepositoryOperationState.Failed, effect.State); });
+        WorkView retry = await fixture.Apply(new(NextId(), id, WorkAction.Retry) { ExpectedVersion = work.Version });
+        Assert.Single(retry.Work.Attempts);
+        Assert.Equal(GitRepositoryAuthorizationStatus.Pending, retry.Work.GitRepositoryAuthorization!.Status);
+        Assert.True(retry.Work.GitRepositoryAuthorization.Target.GitRepository!.Grant!.AllowPullRequest);
+        Assert.Equal(2, fixture.Remote.Calls);
     }
 
     [DatabaseFact]

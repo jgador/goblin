@@ -232,11 +232,16 @@
   ],
   "RunDiagnostic": [
     "allocation",
+    "events",
     "failure",
     "finishedAt",
     "outcome",
     "phases",
     "turn"
+  ],
+  "RunDiagnosticEvent": [
+    "kind",
+    "occurredAt"
   ],
   "RunPhase": [
     "stage",
@@ -395,6 +400,7 @@
     "id",
     "messages",
     "repositoryAuthorization",
+    "repositoryCandidates",
     "repositoryRequest",
     "results",
     "schemaVersion",

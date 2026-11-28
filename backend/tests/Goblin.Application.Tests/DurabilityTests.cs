@@ -1894,13 +1894,15 @@ public sealed partial class DurabilityTests
         private readonly string _name;
         private readonly string _directory;
         private readonly IGitRepositoryCatalog? _catalog;
+        private readonly PersistentSandboxTests.ControlPlane? _sandbox;
 
-        public Fixture(string app, string name, string directory, IGitRepositoryCatalog? catalog)
+        public Fixture(string app, string name, string directory, IGitRepositoryCatalog? catalog, PersistentSandboxTests.ControlPlane? sandbox)
         {
             _app = app;
             _name = name;
             _directory = directory;
             _catalog = catalog;
+            _sandbox = sandbox;
         }
 
         public Runtime Runtime { get; } = new();
@@ -1909,7 +1911,7 @@ public sealed partial class DurabilityTests
         public InspectionRuntime Inspection { get; } = new();
         public IHost Host { get; private set; } = null!;
 
-        public static async Task<Fixture> CreateAsync(IGitRepositoryCatalog? catalog = null)
+        public static async Task<Fixture> CreateAsync(IGitRepositoryCatalog? catalog = null, PersistentSandboxTests.ControlPlane? sandbox = null)
         {
             var admin = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(Env.GoblinTestPostgresAdmin));
             var app = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(Env.GoblinTestPostgresApp));
@@ -1934,7 +1936,7 @@ public sealed partial class DurabilityTests
             string? repo = Environment.CurrentDirectory;
             while (repo is not null && !Directory.Exists(Path.Combine(repo, ".git"))) repo = Path.GetDirectoryName(repo);
             if (repo is null) throw new InvalidOperationException("Repository directory not found");
-            var fixture = new Fixture(app.ConnectionString, name, Path.Combine(repo, ".artifacts", "postgres-singular", "durability-tests", name), catalog);
+            var fixture = new Fixture(app.ConnectionString, name, Path.Combine(repo, ".artifacts", "postgres-singular", "durability-tests", name), catalog, sandbox);
             await fixture.StartAsync();
             using IServiceScope scope = fixture.Host.Services.CreateScope();
             await scope.ServiceProvider.GetRequiredService<ConnectionStore>().ObserveAvailabilityAsync(ConnectionStore.DefaultConnectionId, Goblin.Contracts.ConnectionAvailability.Available);
@@ -1951,7 +1953,8 @@ public sealed partial class DurabilityTests
             builder.Services.AddSingleton<IModelCatalogSource, CatalogSource>();
             builder.Services.AddModelCatalog();
             if (_catalog is not null) builder.Services.AddSingleton(_catalog);
-            builder.Services.AddSingleton<IExecutionHost>(Runtime);
+            builder.Services.AddSingleton<IExecutionHost>(services => _sandbox is null ? Runtime :
+                _sandbox.CreateHost(Runtime, services.GetRequiredService<GitRepositoryBroker>(), services.GetRequiredService<WorkspaceCheckpoints>()));
             builder.Services.AddSingleton(new WorkspaceLimits());
             builder.Services.AddSingleton(new WorkPatchFiles(Path.Combine(_directory, "work-diffs")));
             builder.Services.AddSingleton<WorkspaceCheckpoints>();
@@ -2047,7 +2050,7 @@ public sealed partial class DurabilityTests
             return await Until(id, x => x.Work.Attempts[^1].Status == AttemptStatus.Starting);
         }
 
-        public async Task<WorkView> StartGitRepositoryWork(string gitRepository, bool publish = false)
+        public async Task<WorkView> StartGitRepositoryWork(string gitRepository, bool publish = false, bool pullRequest = false)
         {
             long id = NextId();
             WorkView work = await Apply(WorkCommands.Create(NextId(), id, "Repository setup memory"));
@@ -2060,7 +2063,7 @@ public sealed partial class DurabilityTests
             {
                 ExpectedVersion = work.Version,
                 GitRepository = new(gitRepository, "Goblin", "agent@example.com"),
-                Delivery = new(Push: publish)
+                Delivery = new(Push: publish, OpenPullRequest: pullRequest)
             });
             return await Until(id, x => x.Work.Attempts[^1].Status == AttemptStatus.Starting);
         }

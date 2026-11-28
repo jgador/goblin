@@ -30,9 +30,10 @@ default agent. The description can be a change request or a question.
 A failed title request keeps the draft available to retry.
 The **Codex** button shows the current status and links to connection settings.
 When Codex is disconnected, **Connect Codex** below the composer opens its setup page.
-**Run** starts execution from the Ready item. Repository execution shows its Git scope
-before the first run. Use **Add repository** to
-select a repository from the Ready item. In **New chat**, **Save message** saves a
+**Run** starts Codex from the Ready item. If Goblin detects repository references,
+**Review Git scope** opens repository setup and shows the effective Git authorization
+before dispatch. Use **Add repository** to choose a repository directly.
+In **New chat**, **Save message** saves a
 message in an untracked conversation. **Track this work** creates Work from it.
 **Track this work**, the ChatGPT plugin, and authorized Slack requests also use Codex
 to title new Work. An authorized Slack DM or mention starts Work after it is saved.
@@ -45,8 +46,9 @@ Select **Approve & complete** to finish review or use **Send message** to run a
 follow-up with the previous run's model selection. The same composer resumes a run
 waiting for an answer and saves context for the next run in other open states.
 Messages on closed Work are saved as notes.
-**Saved outputs** links to results in the conversation. **Activity** and **Execution
-details** show run outcomes, Git effects, and links to the prompts and results.
+**Saved outputs** links to results in the conversation. **Activity** shows run outcomes,
+Git effects, and changes in Git scope. Open a run for links to the prompt, result, and
+checkpoint.
 
 Approving or cancelling repository Work schedules deletion of its local workspace
 files. Open Work keeps its workspace for retries and revisions.
@@ -57,12 +59,13 @@ to the **Activity timeline**. Use **Check run outcome** while the outcome is unc
 setup uses a [saved authorization preview](git-repository-intent.md). Expanding a run is
 read-only. **Read workspace diagnostics** opens a temporary read-only inspection when
 the repository volume is retained and compute is released.
-Execution details preserve requested and reported model evidence.
+Technical details show the Work lifecycle and preserve requested and reported model evidence.
 
-For repository-backed Work, **Review changes** opens the saved patch when one is
-available. During result review, find it alongside the conversation. Changes identifies the run that
-saved the displayed checkpoint and whether the latest run saved one. In other active states, the toolbar’s **Changes** button toggles the
-preview. The diff opens beside the conversation on wide screens or across the Work area
+For repository-backed Work, the upper-right **Changes** summary identifies the run that
+saved the displayed checkpoint and whether the latest run saved one. Use the toolbar’s
+**Changes** button to hide or reopen the summary, including during result review. Select
+the summary row or **Review changes** in the **Review result** card to open the saved
+patch. The diff opens beside the conversation on wide screens or across the Work area
 on narrow screens. When the panes are side by side, drag their divider or focus it and
 use the arrow keys to resize Changes. Your browser remembers the width across Work
 items. Choose **Reset width** in the Changes header to restore the default.

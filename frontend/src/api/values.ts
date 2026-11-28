@@ -174,6 +174,47 @@ export const IdentityKind = {
 } as const;
 export type IdentityKind = (typeof IdentityKind)[keyof typeof IdentityKind];
 
+export const ObservationKind = {
+    Pending: "Pending",
+    Running: "Running",
+    Result: "Result",
+    InputRequired: "InputRequired",
+    Failed: "Failed",
+    Uncertain: "Uncertain",
+    Stopped: "Stopped",
+    Paused: "Paused",
+    WorkspaceRequired: "WorkspaceRequired",
+} as const;
+export type ObservationKind =
+    (typeof ObservationKind)[keyof typeof ObservationKind];
+
+export const WorkspaceRunStage = {
+    RestoreCheckout: "RestoreCheckout",
+    ReadSetupMemory: "ReadSetupMemory",
+    RunCodex: "RunCodex",
+    VerifySetup: "VerifySetup",
+    PrepareCheckpoint: "PrepareCheckpoint",
+    VerifyLocalCheckpoint: "VerifyLocalCheckpoint",
+    PublishBranch: "PublishBranch",
+    CreateDraftPullRequest: "CreateDraftPullRequest",
+    RecordCheckpoint: "RecordCheckpoint",
+    SaveSetupMemory: "SaveSetupMemory",
+} as const;
+export type WorkspaceRunStage =
+    (typeof WorkspaceRunStage)[keyof typeof WorkspaceRunStage];
+
+export const WorkspaceRunEventKind = {
+    TurnClaimed: "TurnClaimed",
+    RepositoryReady: "RepositoryReady",
+    RuntimeStarted: "RuntimeStarted",
+    RuntimeReturned: "RuntimeReturned",
+    BranchPublished: "BranchPublished",
+    DraftPullRequestCreated: "DraftPullRequestCreated",
+    CheckpointSaved: "CheckpointSaved",
+} as const;
+export type WorkspaceRunEventKind =
+    (typeof WorkspaceRunEventKind)[keyof typeof WorkspaceRunEventKind];
+
 export const NoticeKind = { Error: "error", Info: "info" } as const;
 export type NoticeKind = (typeof NoticeKind)[keyof typeof NoticeKind];
 

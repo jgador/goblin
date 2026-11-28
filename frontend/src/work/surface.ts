@@ -1,5 +1,22 @@
-import { WorkStatus, AttentionReason, WorkEventKind } from "../api/values.js";
-import type { Work, View, Conversation, Attempt } from "./contracts.js";
+import {
+    WorkStatus,
+    AttentionReason,
+    WorkEventKind,
+    GitRepositoryAuthorizationStatus,
+} from "../api/values.js";
+import type {
+    ObservationKind,
+    WorkspaceRunEventKind,
+    WorkspaceRunStage,
+} from "../api/values.js";
+import type {
+    Work,
+    View,
+    Conversation,
+    Attempt,
+    GitRepositoryGrant,
+    WorkspaceCheckpoint,
+} from "./contracts.js";
 import { icon, escapeHtml as e, failureLabels } from "./presentation.js";
 import { formatTimestamp } from "../settings/timezone.js";
 
@@ -207,12 +224,23 @@ export function runNumber(w: Work, id: string | undefined) {
     return w.attempts.findIndex((attempt) => attempt.id === id) + 1;
 }
 
+export function runCheckpoint(attempt: Attempt) {
+    return (
+        attempt.checkpointId ??
+        attempt.priorTurns?.findLast((turn) => turn.checkpointId)?.checkpointId
+    );
+}
+
+export type WorkCheckpoints = "loading" | "unavailable" | WorkspaceCheckpoint[];
+
 export type RunDiagnostic = {
     turn: number;
     allocation: number;
-    outcome: string;
-    finishedAt: string;
-    phases: { stage: string; startedAt: string }[];
+    outcome?: ObservationKind | null;
+    finishedAt?: string | null;
+    failure?: keyof typeof failureLabels | null;
+    phases: { stage: WorkspaceRunStage; startedAt: string }[];
+    events?: { kind: WorkspaceRunEventKind; occurredAt: string }[];
 };
 export type RunDiagnostics = "loading" | "unavailable" | RunDiagnostic[];
 
@@ -222,12 +250,25 @@ function renderDiagnostics(state?: RunDiagnostics) {
     if (state === "unavailable" || !state.length)
         return "<p>Workspace diagnostics unavailable.</p>";
     return state
-        .map(
-            (
-                turn,
-            ) => `<p>Turn ${turn.turn} · Allocation ${turn.allocation} · ${e(label(turn.outcome))} · ${e(timestamp(turn.finishedAt))}</p>
-        <ol>${turn.phases.map((phase) => `<li>${e(label(phase.stage))} · ${e(timestamp(phase.startedAt))}</li>`).join("")}</ol>`,
-        )
+        .map((turn) => {
+            const outcome = turn.failure
+                ? failureLabels[turn.failure]
+                : turn.outcome
+                  ? label(turn.outcome)
+                  : "Turn end not recorded";
+            const entries = [
+                ...turn.phases.map((phase) => ({
+                    name: phase.stage,
+                    at: phase.startedAt,
+                })),
+                ...(turn.events ?? []).map((event) => ({
+                    name: event.kind,
+                    at: event.occurredAt,
+                })),
+            ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+            return `<p>Turn ${turn.turn} · Allocation ${turn.allocation} · ${e(outcome)}${turn.finishedAt ? " · " + e(timestamp(turn.finishedAt)) : ""}</p>
+            <ol>${entries.map((event) => `<li>${e(label(event.name))} · <time datetime="${e(event.at)}">${e(timestamp(event.at))}</time></li>`).join("")}</ol>`;
+        })
         .join("");
 }
 
@@ -268,7 +309,11 @@ function runTrigger(w: Work, a: Attempt) {
         };
     if (trigger)
         return {
-            label: "Follow-up",
+            label:
+                trigger.kind === WorkEventKind.InputProvided &&
+                workHandoff(previous, a)
+                    ? "Repository handoff"
+                    : "Follow-up",
             ref: "message-" + trigger.sequence,
             refLabel: "View prompt",
         };
@@ -352,9 +397,7 @@ export function runOutcome(w: Work, a: Attempt) {
     const terminal = ["Succeeded", "Failed", "Cancelled", "Uncertain"].includes(
         a.status,
     );
-    const checkpoint =
-        a.checkpointId ??
-        a.priorTurns?.findLast((turn) => turn.checkpointId)?.checkpointId;
+    const checkpoint = runCheckpoint(a);
     const uncertainAt = w.history.findLast(
         (h) =>
             h.attemptId === a.id && h.kind === WorkEventKind.ExecutionUncertain,
@@ -373,24 +416,18 @@ export function runOutcome(w: Work, a: Attempt) {
             h.attemptId === a.id &&
             h.kind === WorkEventKind.ReconciliationChecked,
     );
+    const checkPending =
+        requested &&
+        (!checked || BigInt(checked.sequence) < BigInt(requested.sequence));
     const elapsed = runDuration(uncertainAt, stoppedAt);
     const result = hasResult
         ? focusLink("answer-" + a.id, "View result")
         : terminal
           ? "No result saved."
           : "";
-    const lastSaved = w.attempts.findLast(
-        (run) =>
-            run.checkpointId ||
-            run.priorTurns?.some((turn) => turn.checkpointId),
-    );
     const saved = a.target.repository
         ? checkpoint
-            ? lastSaved !== a ||
-              w.status === WorkStatus.Completed ||
-              w.status === WorkStatus.Cancelled
-                ? "Checkpoint recorded."
-                : '<button type="button" class="text-button" data-action="open-saved-changes">View saved changes</button>'
+            ? focusLink("checkpoint-" + checkpoint, "View checkpoint")
             : terminal
               ? "No checkpoint saved."
               : ""
@@ -413,10 +450,10 @@ export function runOutcome(w: Work, a: Attempt) {
         (requested
             ? "<p>Check requested " +
               e(timestamp(requested.occurredAt)) +
-              ".</p>"
+              (checkPending ? ". Checking the run outcome.</p>" : ".</p>")
             : "") +
         (checked
-            ? "<p>Last check " +
+            ? "<p>Last requested check " +
               e(timestamp(checked.occurredAt)) +
               ". " +
               e(checked.text) +
@@ -442,10 +479,41 @@ function runHeading(w: Work, a: Attempt) {
     ].join(" · ");
 }
 
+function previousGitScope(w: Work, attempt: Attempt) {
+    const current = attempt.target.repository;
+    const previous =
+        w.attempts[runNumber(w, attempt.id) - 2]?.target.repository;
+    const grant = current?.grant;
+    const prior = previous?.grant;
+    if (
+        grant &&
+        prior &&
+        (previous.repository !== current.repository ||
+            prior.baseBranch !== grant.baseBranch ||
+            prior.branch !== grant.branch ||
+            prior.allowPush !== grant.allowPush ||
+            prior.allowPullRequest !== grant.allowPullRequest ||
+            prior.login !== grant.login)
+    )
+        return prior;
+}
+
+function gitDelivery(grant: GitRepositoryGrant) {
+    if (!grant.allowPush) return "Keep changes local";
+    return grant.allowPullRequest
+        ? "Push and open a draft PR"
+        : "Push to Work branch";
+}
+
 function runSummary(w: Work, a: Attempt) {
     const trigger = runTrigger(w, a);
     const grant = a.target.repository?.grant;
-    const prior = w.attempts[runNumber(w, a.id) - 2]?.target.repository?.grant;
+    const prior = previousGitScope(w, a);
+    const question =
+        a.status === "Waiting" &&
+        w.decisions.findLast(
+            (decision) => decision.attemptId === a.id && !decision.answeredAt,
+        );
     const source =
         grant?.authorizationSource === "ExplicitApproval"
             ? "Explicit approval"
@@ -454,18 +522,6 @@ function runSummary(w: Work, a: Attempt) {
               : grant?.authorizationSource === "EnabledRepository"
                 ? "Enabled repository"
                 : "Source unrecorded";
-    const git = !grant?.allowPush
-        ? "Keep changes local"
-        : grant.allowPullRequest
-          ? "Push and open a draft PR"
-          : "Push to Work branch";
-    const scopeChanged =
-        prior &&
-        grant &&
-        (prior.baseBranch !== grant.baseBranch ||
-            prior.allowPush !== grant.allowPush ||
-            prior.allowPullRequest !== grant.allowPullRequest ||
-            prior.login !== grant.login);
     const uncertainAt = w.history.findLast(
         (event) =>
             event.attemptId === a.id &&
@@ -479,30 +535,46 @@ function runSummary(w: Work, a: Attempt) {
             "through execution",
         ],
     ];
-    const parts =
-        (a.turnNumber ?? 1) > 1
-            ? [`${a.turnNumber} turns`]
-            : timing
-                  .filter(([duration]) => duration)
-                  .map(([duration, phase]) => `${duration} ${phase}`);
+    const parts = timing
+        .filter(([duration]) => duration)
+        .map(([duration, phase]) => `${duration} ${phase}`);
+    if ((a.turnNumber ?? 1) > 1) parts.unshift(`${a.turnNumber} turns`);
+    const scopeChanges =
+        grant && prior
+            ? [
+                  [prior.baseBranch, grant.baseBranch],
+                  [prior.branch, grant.branch],
+                  [prior.login, grant.login],
+                  [gitDelivery(prior), gitDelivery(grant)],
+              ]
+                  .filter(([before, after]) => before !== after)
+                  .map(([before, after]) => `${before} → ${after}`)
+                  .join(" · ")
+            : "";
     return (
         runOutcome(w, a) +
         (trigger.ref
             ? "<p>" + focusLink(trigger.ref, trigger.refLabel) + "</p>"
+            : "") +
+        (question
+            ? "<p>" +
+              focusLink("decision-" + question.id, "View requested input") +
+              "</p>"
             : "") +
         (parts.length
             ? '<p class="inspection-meta">' + e(parts.join(" · ")) + "</p>"
             : "") +
         (grant
             ? "<p>" +
-              (scopeChanged ? "<strong>Git scope changed</strong><br>" : "") +
+              (prior ? "<strong>Git scope changed</strong><br>" : "") +
+              (scopeChanges ? e(scopeChanges) + "<br>" : "") +
               e(a.target.repository?.repository) +
               " · " +
               e(grant.baseBranch) +
               " → " +
               e(grant.branch) +
               "<br>" +
-              e(git) +
+              e(gitDelivery(grant)) +
               " · " +
               e(source) +
               "</p>"
@@ -510,15 +582,78 @@ function runSummary(w: Work, a: Attempt) {
     );
 }
 
+function renderCheckpoint(
+    id: string,
+    canReview: boolean,
+    checkpoints?: WorkCheckpoints,
+) {
+    const checkpoint = Array.isArray(checkpoints)
+        ? checkpoints.find((entry) => entry.id === id)
+        : undefined;
+    const metadata = checkpoint
+        ? `<dl class="execution-properties">
+            <dt>Turn</dt><dd>${checkpoint.turnNumber}</dd>
+            <dt>Repository</dt><dd>${e(checkpoint.repository)}</dd>
+            <dt>Branch</dt><dd>${e(checkpoint.branch)}</dd>
+            <dt>Commit</dt><dd><code>${e(checkpoint.commitSha)}</code></dd>
+            <dt>Saved</dt><dd>${e(timestamp(checkpoint.createdAt))}</dd>
+        </dl>`
+        : checkpoints === "loading"
+          ? '<p role="status">Loading checkpoint…</p>'
+          : '<p role="status">Checkpoint details unavailable.</p>';
+    return `<details class="execution-events" id="checkpoint-${e(id)}"><summary>Checkpoint</summary>
+        ${metadata}
+        ${canReview ? '<button type="button" class="text-button" data-action="open-saved-changes">View saved changes</button>' : "<p>Saved diff unavailable. Checkpoint metadata is retained.</p>"}
+    </details>`;
+}
+
+const technicalEvents = new Map<WorkEventKind, string>([
+    [WorkEventKind.ExecutionQueued, "Queued"],
+    [WorkEventKind.ExecutionClaimed, "Claimed"],
+    [WorkEventKind.ExecutionStarted, "Started"],
+    [WorkEventKind.ExecutionContinued, "Next turn queued"],
+    [WorkEventKind.ExecutionUncertain, "Outcome unconfirmed"],
+    [WorkEventKind.ReconciliationRequested, "Check requested"],
+    [WorkEventKind.ReconciliationChecked, "Check finished"],
+    [WorkEventKind.ExecutionStopped, "Stop confirmed"],
+    [WorkEventKind.ExecutionFailed, "Execution failed"],
+    [WorkEventKind.InputRequested, "Input requested"],
+    [WorkEventKind.InputProvided, "Answer received"],
+    [WorkEventKind.WorkspaceSaved, "Checkpoint recorded"],
+    [WorkEventKind.ResultProposed, "Result saved"],
+    [WorkEventKind.CleanupRequired, "Cleanup scheduled"],
+    [WorkEventKind.CleanupCompleted, "Cleanup completed"],
+    [WorkEventKind.CleanupFailed, "Cleanup failed"],
+    [WorkEventKind.WorkspaceReleased, "Compute released"],
+]);
+
+function renderTechnicalEvents(w: Work, attempt: Attempt) {
+    const events = w.history.filter(
+        (event) =>
+            event.attemptId === attempt.id && technicalEvents.has(event.kind),
+    );
+    return events.length
+        ? `<h4>Work lifecycle</h4><ol>${events
+              .map(
+                  (event) =>
+                      `<li>${e(technicalEvents.get(event.kind))} · <time datetime="${e(event.occurredAt)}">${e(timestamp(event.occurredAt))}</time></li>`,
+              )
+              .join("")}</ol>`
+        : "";
+}
+
 export function renderExecutions(
     w: Work,
     diagnostics: ReadonlyMap<string, RunDiagnostics>,
+    checkpoints?: WorkCheckpoints,
 ) {
+    const latestCheckpoint = w.attempts.findLast(runCheckpoint);
     const outputs = w.attempts.toReversed().map((a) => {
         const closed =
             w.status === WorkStatus.Completed ||
             w.status === WorkStatus.Cancelled;
         const latest = w.attempts.at(-1);
+        const checkpoint = runCheckpoint(a);
         const canInspect =
             !!w.workspace &&
             !closed &&
@@ -545,9 +680,6 @@ export function renderExecutions(
             ],
             ["Reported model", a.session?.model ?? "Model not reported"],
             ["Workspace", a.environmentReference],
-            ["Queued", a.queuedAt && timestamp(a.queuedAt)],
-            ["Claimed", a.claimedAt && timestamp(a.claimedAt)],
-            ["Started", a.startedAt && timestamp(a.startedAt)],
             ["Finished", a.finishedAt && timestamp(a.finishedAt)],
         ]
             .filter(([, value]) => value)
@@ -562,8 +694,15 @@ export function renderExecutions(
             description: timestamp(a.startedAt ?? a.queuedAt),
             body:
                 runSummary(w, a) +
+                (checkpoint
+                    ? renderCheckpoint(
+                          checkpoint,
+                          !closed && a === latestCheckpoint,
+                          checkpoints,
+                      )
+                    : "") +
                 `<details class="execution-events" id="technical-${e(a.id)}"><summary>Technical details</summary>
-                    <dl class="execution-properties">${properties}</dl>${technical}
+                    <dl class="execution-properties">${properties}</dl>${closed ? "" : renderTechnicalEvents(w, a)}${technical}
                 </details>`,
         };
     });
@@ -599,7 +738,7 @@ export function renderActivity(w?: Work) {
             icon("activity") +
             "<p>Select Work to see activity.</p></div>"
         );
-    const runs = w.attempts.map((a) => {
+    const runs = w.attempts.toReversed().map((a) => {
         const effects = (w.gitEffects ?? []).filter(
             (effect) => effect.attemptId === a.id,
         );
@@ -612,6 +751,7 @@ export function renderActivity(w?: Work) {
         );
         const result = w.results.some((value) => value.attemptId === a.id);
         const preview = [
+            previousGitScope(w, a) && "Git scope changed",
             published && "Branch published",
             pr &&
                 (pr.state === "Succeeded"
@@ -620,6 +760,7 @@ export function renderActivity(w?: Work) {
                       ? "Draft PR failed"
                       : "Draft PR outcome pending"),
             result && "Result saved",
+            a.cleanupFailed && "Cleanup needs attention",
             runDuration(a.queuedAt, a.finishedAt),
         ]
             .filter(Boolean)
@@ -632,16 +773,34 @@ export function renderActivity(w?: Work) {
             </details></li>`,
         };
     });
+    const pendingScope =
+        w.repositoryAuthorization?.status ===
+        GitRepositoryAuthorizationStatus.Pending
+            ? w.history.findLast(
+                  (event) =>
+                      event.kind === WorkEventKind.GitRepositoryRequested,
+              )
+            : undefined;
     const actions = w.history
-        .filter((h) => significantEvents.has(h.kind))
+        .filter((h) => significantEvents.has(h.kind) || h === pendingScope)
         .map((h) => {
             const at = e(h.occurredAt);
             const exactTime = e(timestamp(h.occurredAt));
+            const title =
+                h === pendingScope
+                    ? "Git scope awaiting approval"
+                    : significantEvents.get(h.kind);
+            const context =
+                h === pendingScope
+                    ? focusLink("git-scope-approval", "View Git scope")
+                    : h.kind === WorkEventKind.ContextAdded
+                      ? focusLink("message-" + h.sequence, "View message")
+                      : `<p><time datetime="${at}">${exactTime}</time></p>`;
             return {
                 at: h.occurredAt,
                 html: `<li class="activity-item"><span class="activity-icon">${icon("chat")}</span><details id="event-${e(h.sequence)}">
-                    <summary><span class="activity-label"><span class="activity-title">${e(significantEvents.get(h.kind))}</span><time datetime="${at}" title="${exactTime}">${e(relativeTime(h.occurredAt))}</time></span>${icon("chevron", "disclosure-icon")}</summary>
-                    <div class="activity-context">${h.kind === WorkEventKind.ContextAdded ? focusLink("message-" + h.sequence, "View message") : `<p><time datetime="${at}">${exactTime}</time></p>`}</div>
+                    <summary><span class="activity-label"><span class="activity-title">${e(title)}</span><time datetime="${at}" title="${exactTime}">${e(relativeTime(h.occurredAt))}</time></span>${icon("chevron", "disclosure-icon")}</summary>
+                    <div class="activity-context">${context}</div>
                 </details></li>`,
             };
         });
@@ -701,9 +860,16 @@ export function renderConversation(
             event.kind === WorkEventKind.ChangesRequested
                 ? w.history
                       .slice(index + 1)
-                      .some((h) => h.kind === WorkEventKind.ExecutionQueued)
+                      .find(
+                          (h) =>
+                              h.kind === WorkEventKind.ChangesRequested ||
+                              h.kind === WorkEventKind.ExecutionQueued,
+                      )?.kind === WorkEventKind.ExecutionQueued
                     ? "Follow-up queued"
-                    : "Follow-up saved"
+                    : w.repositoryAuthorization?.status ===
+                        GitRepositoryAuthorizationStatus.Pending
+                      ? "Follow-up saved · awaiting Git scope approval"
+                      : "Follow-up saved"
                 : event.kind === WorkEventKind.InputProvided
                   ? "Answer submitted"
                   : event.kind === WorkEventKind.ContextAdded

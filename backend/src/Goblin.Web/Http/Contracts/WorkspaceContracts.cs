@@ -16,16 +16,19 @@ public sealed class RunDiagnostic
     public int Allocation { get; init; }
 
     [JsonPropertyName("finishedAt")]
-    public DateTimeOffset FinishedAt { get; init; }
+    public DateTimeOffset? FinishedAt { get; init; }
 
     [JsonPropertyName("outcome")]
-    public Goblin.Contracts.Runtime.ObservationKind Outcome { get; init; }
+    public Goblin.Contracts.Runtime.ObservationKind? Outcome { get; init; }
 
     [JsonPropertyName("failure")]
     public FailureKind? Failure { get; init; }
 
     [JsonPropertyName("phases")]
     public RunPhase[] Phases { get; init; } = [];
+
+    [JsonPropertyName("events")]
+    public RunDiagnosticEvent[] Events { get; init; } = [];
 
     public static RunDiagnostic From(Goblin.Execution.WorkspaceRunDiagnostic value) => new()
     {
@@ -34,8 +37,24 @@ public sealed class RunDiagnostic
         FinishedAt = value.FinishedAt,
         Outcome = value.Outcome,
         Failure = value.Failure,
-        Phases = Array.ConvertAll(value.Phases, RunPhase.From)
+        Phases = Array.ConvertAll(value.Phases, RunPhase.From),
+        Events = Array.ConvertAll(value.Events, RunDiagnosticEvent.From)
     };
+}
+
+public sealed class RunDiagnosticEvent
+{
+    [JsonConstructor]
+    public RunDiagnosticEvent() { }
+
+    [JsonPropertyName("kind")]
+    public Goblin.Execution.WorkspaceRunEventKind Kind { get; init; }
+
+    [JsonPropertyName("occurredAt")]
+    public DateTimeOffset OccurredAt { get; init; }
+
+    public static RunDiagnosticEvent From(Goblin.Execution.WorkspaceRunEvent value) =>
+        new() { Kind = value.Kind, OccurredAt = value.OccurredAt };
 }
 
 public sealed class RunPhase

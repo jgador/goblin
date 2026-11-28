@@ -74,8 +74,9 @@ sandbox or inspection session. On `Completed` or `Cancelled`, Goblin queues dele
 patch directory with the status transition. The same cleanup removes superseded copies
 for open Work. The review export is limited to 4 MiB.
 
-Work created before the review export gets a saved patch on its next verified repository
-checkpoint. Prior checkpoints and their recorded branches remain in Work history.
+From Activity or Runs, **View checkpoint** opens the saved repository, branch, commit,
+and turn. Only the latest checkpoint has a retained review export while Work is open.
+Checkpoint metadata stays available after the diff and PVC are deleted.
 
 `.goblin/changes.patch` holds the latest turn's Git diff for workspace inspection. A checkpoint does not back up
 untracked or ignored files, tools, or build outputs, and never authorizes deleting a
@@ -85,10 +86,11 @@ operator manages.
 ## Inspection
 
 Under a run's **Technical details**, **Read workspace diagnostics** reads a bounded
-set of sanitized worker phases, turn boundaries, and outcome codes from the Work PVC.
+set of worker phases, lifecycle events, and outcome codes from the Work PVC.
 It uses a temporary read-only inspection pod when compute is suspended, and can read
-earlier runs from the same claim. The diagnostic files contain timestamps and enumerated
-stages and failures. They never contain provider output or credentials. When Work closes,
+earlier runs from the same claim. The worker saves each phase and event as it happens,
+so a stopped pod can leave a readable timeline with its last recorded phase.
+The diagnostic files use timestamps and enumerated values. When Work closes,
 the compact run summary stays visible and its workspace diagnostics become unavailable.
 
 The inspection API, available when

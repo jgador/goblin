@@ -233,15 +233,23 @@ test("Changes previews the patch before opening the side-by-side diff", async ({
     const decision = conversation.getByRole("region", {
         name: "Review result",
     });
+    const resultEntry = decision.getByRole("button", {
+        name: "Review changes",
+    });
+    const toggle = page.getByRole("button", { name: "Changes", exact: true });
     await expect(preview.getByRole("status")).toHaveText(
         "Could not load changes.",
     );
     await expect(previewEntry).toHaveCount(0);
     await preview.getByRole("button", { name: "Reload saved changes" }).click();
     await expect(previewEntry).toBeFocused();
-    await expect(
-        decision.getByRole("button", { name: "Review changes" }),
-    ).toBeVisible();
+    await expect(resultEntry).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const summaryBounds = (await preview.boundingBox())!;
+    const threadBounds = (await conversation.boundingBox())!;
+    expect(summaryBounds.x).toBeGreaterThanOrEqual(
+        threadBounds.x + threadBounds.width,
+    );
     await expect(
         decision.getByRole("button", { name: "Approve & complete" }),
     ).toBeVisible();
@@ -312,6 +320,19 @@ test("Changes previews the patch before opening the side-by-side diff", async ({
     await expect(page.getByRole("group", { name: "Diff view" })).toBeHidden();
     await expect(previewEntry).toBeFocused();
     expect(patchReads).toBe(2);
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(preview).toBeHidden();
+    await resultEntry.press("Enter");
+    await expect(page.getByRole("group", { name: "Diff view" })).toBeVisible();
+    await page.getByRole("button", { name: "Close diff" }).click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(preview).toBeHidden();
+    await expect(resultEntry).toBeFocused();
+    await toggle.press("Enter");
+    await expect(previewEntry).toBeVisible();
+    expect(patchReads).toBe(3);
     expect(commands).toEqual([]);
 });
 
@@ -423,7 +444,7 @@ test("Changes follows new checkpoints while the list control keeps it hidden whe
     await page.route("**/api/work/4/changes", (route) => {
         patchReads++;
         if (!work.checkpointId) return route.fulfill({ status: 404, json: {} });
-        const lines = work.checkpointId === "11" ? 1 : 2;
+        const lines = Number(work.checkpointId) - 10;
         return route.fulfill({
             json: {
                 checkpoint: {
@@ -485,6 +506,8 @@ test("Changes follows new checkpoints while the list control keeps it hidden whe
     await toggle.click();
     work.checkpointId = "13";
     work.description = "Finish the checklist review";
+    work.status = "NeedsAttention";
+    work.attention = { reason: "ResultReview" };
     await refreshWorkspace(page);
     await expect(
         page.getByRole("heading", { name: work.description, exact: true }),
@@ -492,10 +515,28 @@ test("Changes follows new checkpoints while the list control keeps it hidden whe
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(preview).toBeHidden();
     expect(patchReads).toBe(3);
+    await expect(
+        page.getByRole("region", { name: "Review result" }),
+    ).toBeVisible();
+    const resultEntry = page
+        .getByRole("region", { name: "Review result" })
+        .getByRole("button", { name: "Review changes" });
+    await resultEntry.click();
+    await expect(diff).toBeVisible();
+    await expect(
+        page
+            .getByRole("region", { name: "Changes", exact: true })
+            .locator(".work-changes-totals")
+            .getByText("+3", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Close diff" }).click();
+    await expect(resultEntry).toBeFocused();
+    await expect(preview).toBeHidden();
+    expect(patchReads).toBe(4);
 
     await toggle.click();
     await expect(reviewEntry).toBeVisible();
-    expect(patchReads).toBe(4);
+    expect(patchReads).toBe(5);
 
     await toggle.click();
     await page.getByRole("button", { name: "Back to inbox" }).click();
@@ -576,13 +617,33 @@ test.describe("touch review", () => {
         const approve = decision.getByRole("button", {
             name: "Approve & complete",
         });
+        const resultEntry = decision.getByRole("button", {
+            name: "Review changes",
+        });
         const scope = decision.getByText("Change Git scope", { exact: true });
-        for (const action of [approve, scope]) {
+        for (const action of [resultEntry, approve, scope]) {
             await expect(action).toBeInViewport();
             const bounds = (await action.boundingBox())!;
             expect(bounds.height).toBeGreaterThanOrEqual(44);
             expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
         }
+        const reviewBounds = (await resultEntry.boundingBox())!;
+        const approveBounds = (await approve.boundingBox())!;
+        expect(reviewBounds.y).toBeCloseTo(approveBounds.y);
+        expect(reviewBounds.width).toBeCloseTo(approveBounds.width);
+        expect(reviewBounds.height).toBeCloseTo(approveBounds.height);
+        await decision.screenshot({
+            path: test.info().outputPath("review-actions-narrow.png"),
+        });
+        await page.setViewportSize({ width: 320, height: 844 });
+        const stackedReview = (await resultEntry.boundingBox())!;
+        const stackedApprove = (await approve.boundingBox())!;
+        expect(stackedReview.x).toBeCloseTo(stackedApprove.x);
+        expect(stackedReview.width).toBeCloseTo(stackedApprove.width);
+        expect(stackedReview.y + stackedReview.height).toBeLessThan(
+            stackedApprove.y,
+        );
+        await page.setViewportSize({ width: 390, height: 844 });
         await scope.tap();
         await expect(
             decision.getByLabel("Repository", { exact: true }),
@@ -886,7 +947,9 @@ for (const width of [1440, 390]) {
         );
         await expect(page).toHaveURL(/\/work\?item=11$/);
         await expect(page.locator(".detail .status-pill")).toHaveText("Ready");
-        await expect(page.getByText("No repository attached")).toBeVisible();
+        await expect(
+            page.getByText("Codex starts without a repository."),
+        ).toBeVisible();
         await expect(
             page.getByText("Add repository", { exact: true }),
         ).toBeVisible();
@@ -2536,22 +2599,33 @@ test("the scoped composer retains command identity and draft until the selected 
 }) => {
     await workspace(page);
     const commands: Record<string, unknown>[] = [];
+    const { promise: firstResponse, resolve: releaseResponse } =
+        Promise.withResolvers<void>();
     await page.route("**/api/identities", (route) =>
         route.fulfill({ json: { ids: ["9007199254740993"] } }),
     );
-    await page.route("**/api/work/commands", (route) => {
+    await page.route("**/api/work/commands", async (route) => {
         commands.push(route.request().postDataJSON());
-        return commands.length === 1
-            ? route.fulfill({
-                  status: 503,
-                  json: { error: { message: "Save unconfirmed" } },
-              })
-            : route.fulfill({ json: {} });
+        if (commands.length === 1) {
+            await firstResponse;
+            return route.fulfill({
+                status: 503,
+                json: { error: { message: "Save unconfirmed" } },
+            });
+        }
+        return route.fulfill({ json: {} });
     });
     await page.goto("/work?item=2");
     const draft = page.getByPlaceholder("Message Goblin…");
     await draft.fill("Check connection pooling");
     await page.getByRole("button", { name: "Send message" }).click();
+    try {
+        await expect(
+            page.getByRole("status").filter({ hasText: "Submitting…" }),
+        ).toBeVisible();
+    } finally {
+        releaseResponse();
+    }
     await expect(
         page.getByRole("button", { name: "Resend command" }),
     ).toBeVisible();
@@ -2689,7 +2763,17 @@ test("Activity explains a partial GitHub effect through reconciliation and retai
                         ].map((status, i) => ({
                             id: runIds[i],
                             status,
-                            target,
+                            target: {
+                                ...target,
+                                repository: {
+                                    ...target.repository,
+                                    grant: {
+                                        ...target.repository.grant,
+                                        allowPush: i === 4,
+                                        allowPullRequest: i === 4,
+                                    },
+                                },
+                            },
                             queuedAt: at,
                             startedAt: at,
                             releaseWorkspace: true,
@@ -2755,11 +2839,12 @@ test("Activity explains a partial GitHub effect through reconciliation and retai
                 {
                     turn: 1,
                     allocation: 1,
-                    finishedAt: at,
-                    outcome: "Failed",
+                    finishedAt: null,
+                    outcome: null,
                     phases: [
                         { stage: "CreateDraftPullRequest", startedAt: at },
                     ],
+                    events: [{ kind: "BranchPublished", occurredAt: at }],
                 },
             ],
         }),
@@ -2830,6 +2915,7 @@ test("Activity explains a partial GitHub effect through reconciliation and retai
     );
     const latest = activity.locator("#activity-run-14");
     await expect(latest.locator("summary")).toContainText("Stop confirmed");
+    await expect(latest.locator("summary")).toContainText("Git scope changed");
     await expect(latest.locator("summary")).toContainText(
         "Branch published · Draft PR failed",
     );
@@ -2846,6 +2932,13 @@ test("Activity explains a partial GitHub effect through reconciliation and retai
     await expect(run.getByRole("status")).toContainText(
         "Create Draft Pull Request",
     );
+    await expect(run.getByRole("status")).toContainText("Branch Published");
+    await expect(run.getByRole("status")).toContainText(
+        "Turn end not recorded",
+    );
+    await expect(
+        run.getByRole("heading", { name: "Work lifecycle" }),
+    ).toBeVisible();
     closed = true;
     await refreshWorkspace(page);
     await expect(run).toContainText("Workspace diagnostics unavailable.");

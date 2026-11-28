@@ -27,6 +27,11 @@ const sources: Record<string, string[]> = {
     ],
     "backend/src/Goblin.Application/Work/WorkContracts.cs": ["WorkAction"],
     "backend/src/Goblin.Application/Work/IdentityStore.cs": ["IdentityKind"],
+    "backend/src/Goblin.Contracts/ExecutionContracts.cs": ["ObservationKind"],
+    "backend/src/Goblin.Execution/WorkspaceRunDiagnostics.cs": [
+        "WorkspaceRunStage",
+        "WorkspaceRunEventKind",
+    ],
     "backend/src/Goblin.Contracts/ContractValues.cs": [
         "NoticeKind",
         "VerificationState",

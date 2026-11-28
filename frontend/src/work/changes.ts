@@ -21,6 +21,7 @@ const number = new Intl.NumberFormat();
 export class WorkChangesPanel {
     readonly preview = document.createElement("section");
     readonly element = document.createElement("section");
+    readonly resultEntry = document.createElement("button");
     private readonly previewBody: HTMLElement;
     private readonly meta: HTMLElement;
     private readonly toolbar: HTMLElement;
@@ -32,19 +33,26 @@ export class WorkChangesPanel {
     >();
     private workId?: string;
     private checkpointId?: string;
-    private forReview = false;
+    private previewVisible = false;
     private runs: readonly string[] = [];
     private savedBy?: string;
     private displayedRun?: string;
     private latestWithoutCheckpoint = false;
     private readonly latestNotice: HTMLElement;
-    private selected?: { review: boolean; previewCheckpointId?: string };
+    private selected?: { reviewOpener?: string; previewCheckpointId?: string };
     private files: DiffFile[] = [];
     private fileIndex = 0;
     private byFile = false;
     private restoreReviewFocus = false;
 
     constructor(private readonly request: <T>(path: string) => Promise<T>) {
+        this.resultEntry.id = "review-result-changes";
+        this.resultEntry.type = "button";
+        this.resultEntry.className = "secondary";
+        this.resultEntry.dataset.action = "review-diff";
+        this.resultEntry.setAttribute("aria-controls", "work-changes-host");
+        this.resultEntry.textContent = "Review changes";
+        this.resultEntry.hidden = true;
         this.preview.className = "changes-preview";
         this.preview.setAttribute("aria-labelledby", "changes-preview-title");
         this.preview.innerHTML = `
@@ -130,11 +138,11 @@ export class WorkChangesPanel {
     }
 
     get isOpen() {
-        return this.selected?.review === true;
+        return !!this.selected?.reviewOpener;
     }
 
     get isPreviewing() {
-        return this.selected?.review === false;
+        return this.previewVisible && !this.isOpen;
     }
 
     focus() {
@@ -152,14 +160,16 @@ export class WorkChangesPanel {
         }
     }
 
-    async openPreview() {
+    openPreview() {
+        this.previewVisible = true;
+        return this.loadPreview();
+    }
+
+    private async loadPreview() {
         const workId = this.workId;
         if (!workId) return;
         const checkpointId = this.checkpointId;
-        const selection = {
-            review: false,
-            previewCheckpointId: this.selected?.previewCheckpointId,
-        };
+        const selection: NonNullable<typeof this.selected> = {};
         this.selected = selection;
         this.files = [];
         this.previewStatus("Loading changes…");
@@ -167,7 +177,7 @@ export class WorkChangesPanel {
             const saved = await this.request<SavedPatch>(
                 `/api/work/${encodeURIComponent(workId)}/changes`,
             );
-            if (this.selected !== selection || selection.review) return;
+            if (this.selected !== selection) return;
             const { checkpoint, baseCommitSha, patch } = saved;
             this.displayedRun = checkpoint.attemptId ?? this.savedBy;
             this.updateLatestNotice();
@@ -175,6 +185,7 @@ export class WorkChangesPanel {
             const run = origin ? `Run ${origin} · ` : "";
             this.files = parseDiff(patch);
             selection.previewCheckpointId = checkpointId;
+            this.resultEntry.hidden = !this.files.length;
             if (!this.files.length) {
                 this.previewStatus(
                     patch
@@ -198,16 +209,20 @@ export class WorkChangesPanel {
                     this.preview.contains(document.activeElement));
             this.restoreReviewFocus = false;
             this.previewBody.innerHTML = `
-                <div id="changes-preview-scope" class="changes-preview-scope">
-                    <span class="changes-preview-reference">${icon("branch")}<span>${e(checkpoint.repository)}<span class="changes-branch">${e(checkpoint.branch)}</span></span></span>
-                    <span class="changes-preview-stats">${e(run)}${label}${totalsMarkup}</span>
-                </div>
-                <button type="button" class="secondary changes-preview-entry" data-action="review-diff" aria-describedby="changes-preview-scope">Review changes${icon("chevron")}</button>`;
+                <button id="changes-preview-entry" type="button" class="changes-preview-entry" data-action="review-diff" aria-label="Review changes" aria-describedby="changes-preview-scope" aria-controls="work-changes-host" title="Review changes">
+                    ${icon("branch")}
+                    <span id="changes-preview-scope" class="changes-preview-copy">
+                        <span class="changes-preview-reference" title="${e(checkpoint.repository)} · ${e(checkpoint.branch)}">${e(checkpoint.repository)} · ${e(checkpoint.branch)}</span>
+                        <span class="changes-preview-stats"><span>${e(run)}${label}</span>${totalsMarkup}</span>
+                    </span>
+                    ${icon("chevron")}
+                </button>`;
             if (restoreFocus) this.previewBody.querySelector("button")?.focus();
             this.meta.innerHTML = `<span class="work-changes-branch">${icon("branch")}<code>${e(checkpoint.branch)}</code></span><code title="${e(baseCommitSha)} → ${e(checkpoint.commitSha)}">${e(baseCommitSha.slice(0, 7))} → ${e(checkpoint.commitSha.slice(0, 7))}</code>`;
             this.totals.innerHTML = `<span>${label}</span>${totalsMarkup}`;
         } catch (failure) {
-            if (this.selected !== selection || selection.review) return;
+            if (this.selected !== selection) return;
+            this.resultEntry.hidden = true;
             const missing =
                 failure instanceof ApiError && failure.status === 404;
             this.previewStatus(
@@ -219,10 +234,29 @@ export class WorkChangesPanel {
         }
     }
 
-    openReview() {
-        if (!this.selected || this.selected.review || !this.files.length)
-            return false;
-        this.selected.review = true;
+    async openReview(opener: string) {
+        if (!this.workId) return false;
+        if (this.isOpen) return true;
+        const checkpointId = this.checkpointId;
+        if (
+            !this.files.length ||
+            this.selected?.previewCheckpointId !== checkpointId
+        ) {
+            const request = this.loadPreview();
+            const selection = this.selected;
+            await request;
+            if (
+                this.selected !== selection ||
+                this.checkpointId !== checkpointId
+            )
+                return false;
+        }
+        if (!this.selected || this.isOpen) return false;
+        if (!this.files.length) {
+            this.previewVisible = true;
+            return true;
+        }
+        this.selected.reviewOpener = opener;
         this.fileIndex = 0;
         this.byFile = false;
         this.toolbar.hidden = false;
@@ -231,57 +265,58 @@ export class WorkChangesPanel {
     }
 
     closeReview() {
-        if (!this.selected?.review) return false;
-        this.selected.review = false;
+        const opener = this.selected?.reviewOpener;
+        if (!opener || !this.selected) return;
+        this.selected.reviewOpener = undefined;
         this.body.replaceChildren();
-        if (this.selected.previewCheckpointId !== this.checkpointId)
-            void this.openPreview();
-        return true;
+        if (
+            this.previewVisible &&
+            this.selected.previewCheckpointId !== this.checkpointId
+        )
+            void this.loadPreview();
+        return opener;
+    }
+
+    hide() {
+        this.previewVisible = false;
+        this.closeReview();
+        this.preview.remove();
     }
 
     setWork(
         workId?: string,
         checkpointId?: string,
-        forReview = false,
         runs: readonly string[] = [],
         savedBy?: string,
         latestWithoutCheckpoint = false,
     ) {
         const newWork = this.workId !== workId;
         const newCheckpoint = this.checkpointId !== checkpointId;
-        const newReview = forReview && !this.forReview;
         if (newWork) {
-            this.close();
+            this.hide();
+            this.selected = undefined;
+            this.displayedRun = undefined;
+            this.restoreReviewFocus = false;
+            this.files = [];
+            this.resultEntry.hidden = true;
+            this.previewBody.replaceChildren();
+            this.meta.replaceChildren();
+            this.toolbar.hidden = true;
+            this.totals.replaceChildren();
+            this.body.replaceChildren();
             this.toolbar.querySelector("input")!.checked = false;
             this.element.removeAttribute("data-wrap-lines");
         }
         this.workId = workId;
         this.checkpointId = checkpointId;
-        this.forReview = forReview;
         this.runs = runs;
         this.savedBy = savedBy;
         this.latestWithoutCheckpoint = latestWithoutCheckpoint;
         this.updateLatestNotice();
-        if (
-            workId &&
-            (newWork ||
-                (newCheckpoint && this.isPreviewing) ||
-                (newReview && !this.selected))
-        )
-            void this.openPreview();
-    }
-
-    close() {
-        this.displayedRun = undefined;
-        this.selected = undefined;
-        this.restoreReviewFocus = false;
-        this.files = [];
-        this.preview.remove();
-        this.previewBody.replaceChildren();
-        this.meta.replaceChildren();
-        this.toolbar.hidden = true;
-        this.totals.replaceChildren();
-        this.body.replaceChildren();
+        if (!workId) return;
+        if (newWork) void this.openPreview();
+        else if (newCheckpoint && this.isPreviewing) void this.loadPreview();
+        else if (newCheckpoint) this.resultEntry.hidden = !checkpointId;
     }
 
     private updateLatestNotice() {
@@ -296,7 +331,7 @@ export class WorkChangesPanel {
 
     private previewStatus(message: string, canReload = false) {
         const restoreFocus = this.previewBody.contains(document.activeElement);
-        this.previewBody.innerHTML = `<p class="changes-preview-status" role="status">${e(message)}</p>${canReload ? '<button type="button" class="secondary changes-preview-entry" data-action="reload-changes">Reload saved changes</button>' : ""}`;
+        this.previewBody.innerHTML = `<p class="changes-preview-status" role="status">${e(message)}</p>${canReload ? '<button type="button" class="secondary changes-preview-reload" data-action="reload-changes">Reload saved changes</button>' : ""}`;
         if (restoreFocus) this.focus();
     }
 

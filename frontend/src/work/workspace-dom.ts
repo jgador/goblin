@@ -10,6 +10,7 @@ type RenderOptions = {
     forceSelect: boolean;
     changesPanel?: HTMLElement;
     changesPreview?: HTMLElement;
+    changesReviewEntry?: HTMLElement;
     draft: string;
     sending: boolean;
     pending: boolean;
@@ -93,7 +94,7 @@ export class WorkspaceDom {
 
     render(options: RenderOptions) {
         const { root } = this;
-        const { changesPanel, changesPreview } = options;
+        const { changesPanel, changesPreview, changesReviewEntry } = options;
         const {
             context,
             approvalKey,
@@ -242,6 +243,10 @@ export class WorkspaceDom {
             if (changesPreview)
                 root.querySelector("#work-changes-preview-host")!.append(
                     changesPreview,
+                );
+            if (changesReviewEntry)
+                root.querySelector("#result-review-actions")!.prepend(
+                    changesReviewEntry,
                 );
         }
         for (const [id, value] of preserved) {

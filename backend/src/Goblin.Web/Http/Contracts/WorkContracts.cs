@@ -97,10 +97,10 @@ public sealed class WorkView
     [JsonPropertyName("work")]
     public WorkSnapshot Work { get; init; }
 
-    public static WorkView From(Goblin.Application.Work.WorkView value) => WithGitEffects(value, null);
+    public static WorkView From(Goblin.Application.Work.WorkView value) => WithRepositoryDetails(value, null, null);
 
-    internal static WorkView WithGitEffects(Goblin.Application.Work.WorkView value, GitRepositoryEffect[]? effects) =>
-        new(value.Version, value.CreatedAt, value.UpdatedAt, WorkSnapshot.WithGitEffects(value.Work, effects));
+    internal static WorkView WithRepositoryDetails(Goblin.Application.Work.WorkView value, GitRepositoryEffect[]? effects, string[]? candidates) =>
+        new(value.Version, value.CreatedAt, value.UpdatedAt, WorkSnapshot.WithRepositoryDetails(value.Work, effects, candidates));
 }
 
 public sealed class AgentView

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -110,7 +111,7 @@ public sealed class PersistentSandboxTests
         WorkItem work = Running(1, 10, plane.Host);
         await plane.Host.StartAsync(work.Snapshot(), default);
         await StopAsync(work, plane.Host);
-        plane.Resources.Remove("/api/v1/namespaces/agents/persistentvolumeclaims/work-1");
+        plane.Resources.TryRemove("/api/v1/namespaces/agents/persistentvolumeclaims/work-1", out _);
         work.RetryExecution(11, work.CurrentAttempt!.Target, Now); work.TryClaimExecution(11, 101, plane.Host.EnvironmentFor(1, 11), Now);
         await Assert.ThrowsAsync<IOException>(() => plane.Host.StartAsync(work.Snapshot(), default));
         Assert.DoesNotContain(plane.Resources.Keys, x => x.Contains("/persistentvolumeclaims/", StringComparison.Ordinal));
@@ -235,15 +236,15 @@ public sealed class PersistentSandboxTests
         work.ConfirmCleanup(attempt.Id, attempt.OwnerId.Value, Now);
     }
 
-    private sealed class ControlPlane : IAsyncDisposable
+    internal sealed class ControlPlane : IAsyncDisposable
     {
         private readonly WebApplication _server;
         private readonly string _auth;
         private readonly KubernetesApi _api;
         private int _version;
 
-        public Dictionary<string, JsonNode> Resources { get; } = [];
-        public Broker Broker { get; } = new();
+        public ConcurrentDictionary<string, JsonNode> Resources { get; } = new();
+        internal Broker Broker { get; } = new();
         public SandboxHost Host { get; }
         public bool ConflictOnActivation { get; set; }
         public bool FailPodReads { get; set; }
@@ -252,6 +253,17 @@ public sealed class PersistentSandboxTests
         public int Mutations { get; private set; }
         public JsonNode Sandbox => Resources["/apis/agents.x-k8s.io/v1beta1/namespaces/agents/sandboxes/work-1"];
         public string VolumeUid => Resources["/api/v1/namespaces/agents/persistentvolumeclaims/work-1"]["metadata"]!["uid"]!.GetValue<string>();
+
+        internal SandboxHost CreateHost(IExecutionHost textHost, IGitRepositoryBroker broker, IWorkspaceCheckpoints checkpoints) =>
+            new(_api, new("agents", "image", _auth, "http://repository"), textHost, broker, checkpoints);
+
+        internal void CompletePod(long workId)
+        {
+            string key = $"/api/v1/namespaces/agents/pods/work-{workId}";
+            JsonNode pod = Resources[key].DeepClone();
+            pod["status"]!["phase"] = "Succeeded";
+            Resources[key] = pod;
+        }
 
         private ControlPlane(WebApplication server)
         {
@@ -308,7 +320,7 @@ public sealed class PersistentSandboxTests
                     if (body!["preconditions"]!["resourceVersion"]!.GetValue<string>() != metadata["resourceVersion"]!.GetValue<string>())
                     { context.Response.StatusCode = 409; return; }
                 }
-                Resources.Remove(path); Mutations++; await context.Response.WriteAsync("{}"); return;
+                Resources.TryRemove(path, out _); Mutations++; await context.Response.WriteAsync("{}"); return;
             }
             JsonNode value = Resources[path];
             value["metadata"]!["resourceVersion"] = (++_version).ToString(); Mutations++;
@@ -317,7 +329,7 @@ public sealed class PersistentSandboxTests
                 string pod = "/api/v1/namespaces/agents/pods/" + value["metadata"]!["name"]!.GetValue<string>();
                 if (value["spec"]!["operatingMode"]!.GetValue<string>() == "Running")
                     Resources[pod] = new JsonObject { ["metadata"] = value["metadata"]!.DeepClone(), ["spec"] = value["spec"]!["podTemplate"]!["spec"]!.DeepClone(), ["status"] = new JsonObject { ["phase"] = "Running" } };
-                else Resources.Remove(pod);
+                else Resources.TryRemove(pod, out _);
             }
             await context.Response.WriteAsJsonAsync(value);
         }
@@ -332,7 +344,7 @@ public sealed class PersistentSandboxTests
         public async ValueTask DisposeAsync() { _api.Dispose(); await _server.DisposeAsync(); Directory.Delete(_auth, true); }
     }
 
-    private sealed class Broker : IGitRepositoryBroker
+    internal sealed class Broker : IGitRepositoryBroker
     {
         public int Stops { get; private set; }
 

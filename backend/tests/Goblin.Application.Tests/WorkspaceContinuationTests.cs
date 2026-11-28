@@ -25,17 +25,26 @@ public sealed class WorkspaceContinuationTests
         Directory.CreateDirectory(state);
         try
         {
-            DateTimeOffset now = DateTimeOffset.UtcNow;
-            string previous = SandboxWorker.ClaimPrefix(state, 1, 1) + ".diagnostics.json";
-            await ExecutionFiles.WriteAsync(previous, new WorkspaceRunDiagnostic(1, 1, now, ObservationKind.Failed,
-                FailureKind.ExecutionFailed, [new(WorkspaceRunStage.CreateDraftPullRequest, now)]));
-            string replacement = SandboxWorker.ClaimPrefix(state, 2, 1) + ".diagnostics.json";
-            await ExecutionFiles.WriteAsync(replacement, new WorkspaceRunDiagnostic(1, 2, now, ObservationKind.Result,
-                null, [new(WorkspaceRunStage.VerifyLocalCheckpoint, now)]));
-            File.CreateSymbolicLink(SandboxWorker.ClaimPrefix(state, 3, 1) + ".diagnostics.json", previous);
+            string previous = SandboxWorker.ClaimPrefix(state, 1, 1);
+            var published = new WorkspaceRunJournal(previous, 1, 1);
+            await published.RecordAsync(WorkspaceRunEventKind.TurnClaimed);
+            await published.EnterAsync(WorkspaceRunStage.PublishBranch);
+            await published.RecordAsync(WorkspaceRunEventKind.BranchPublished);
+            await published.EnterAsync(WorkspaceRunStage.CreateDraftPullRequest);
+
+            var replacement = new WorkspaceRunJournal(SandboxWorker.ClaimPrefix(state, 2, 1), 1, 2);
+            await replacement.RecordAsync(WorkspaceRunEventKind.TurnClaimed);
+            await replacement.EnterAsync(WorkspaceRunStage.VerifyLocalCheckpoint);
+            await replacement.FinishAsync(ObservationKind.Result, null);
+            File.CreateSymbolicLink(SandboxWorker.ClaimPrefix(state, 3, 1) + ".diagnostics.json", previous + ".diagnostics.json");
             WorkspaceRunDiagnostic first = Assert.Single(WorkspaceRunDiagnostics.Read(root, 1, 1));
-            Assert.Equal(WorkspaceRunStage.CreateDraftPullRequest, Assert.Single(first.Phases).Stage);
-            Assert.Equal(2, Assert.Single(WorkspaceRunDiagnostics.Read(root, 2, 1)).Allocation);
+            Assert.Equal(WorkspaceRunStage.CreateDraftPullRequest, first.Phases[^1].Stage);
+            Assert.Equal(WorkspaceRunEventKind.BranchPublished, first.Events[^1].Kind);
+            Assert.Null(first.FinishedAt);
+            Assert.Null(first.Outcome);
+            WorkspaceRunDiagnostic next = Assert.Single(WorkspaceRunDiagnostics.Read(root, 2, 1));
+            Assert.Equal(2, next.Allocation);
+            Assert.Equal(ObservationKind.Result, next.Outcome);
             Assert.Empty(WorkspaceRunDiagnostics.Read(root, 3, 1));
             Assert.Throws<IOException>(() => WorkspaceFiles.Read(root, ".goblin/attempt-1-turn-1.diagnostics.json"));
             Directory.Delete(state, true);

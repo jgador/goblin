@@ -96,6 +96,17 @@ test.describe("durable Work", () => {
             "Keep changes in this Work without pushing.",
         );
         expect((await work()).attempts).toHaveLength(0);
+        await page.getByRole("button", { name: "Activity timeline" }).click();
+        const scopeActivity = page.getByRole("dialog", {
+            name: "Activity timeline",
+        });
+        await scopeActivity
+            .getByText("Git scope awaiting approval", { exact: true })
+            .click();
+        await scopeActivity
+            .getByRole("button", { name: "View Git scope", exact: true })
+            .click();
+        await expect(scope).toBeFocused();
         await scope
             .getByRole("button", { name: "Approve & run", exact: true })
             .click();
@@ -184,6 +195,25 @@ test.describe("durable Work", () => {
                     .getByText(heading, { exact: true })
                     .filter({ visible: true }),
             ).toBeVisible();
+        const activity = page.getByRole("dialog", {
+            name: "Activity timeline",
+        });
+        await expect(
+            activity
+                .locator("summary")
+                .filter({ hasText: "Run 4 · Follow-up" }),
+        ).toContainText("Git scope changed");
+        await activity
+            .getByText("Run 1 · First run · Succeeded", { exact: true })
+            .click();
+        await activity
+            .getByRole("button", { name: "View checkpoint", exact: true })
+            .click();
+        const checkpoint = page.locator(
+            `#checkpoint-${local.attempts[0].checkpointId}`,
+        );
+        await expect(checkpoint.locator("code")).toHaveText("a".repeat(40));
+        await expect(checkpoint).toContainText("Saved diff unavailable");
     });
 
     for (const fromConversation of [false, true]) {
@@ -216,8 +246,27 @@ test.describe("durable Work", () => {
                     : "https://github.com/owner/repo convert Python to Rust " +
                           Date.now(),
             );
-            await page
-                .getByRole("button", { name: "Run", exact: true })
+            const ready = page.getByRole("region", { name: "Current status" });
+            if (fromConversation) {
+                await expect(ready).toContainText(
+                    "Codex starts without a repository.",
+                );
+            } else {
+                await expect(ready).toContainText("Detected repository");
+                await expect(ready).toContainText("owner/repo");
+                await expect(ready).toContainText("main");
+                await expect(ready).toContainText(
+                    "Keep changes local · approval required",
+                );
+                await expect(
+                    ready.getByRole("button", { name: "Run", exact: true }),
+                ).toHaveCount(0);
+            }
+            await ready
+                .getByRole("button", {
+                    name: fromConversation ? "Run" : "Review Git scope",
+                    exact: true,
+                })
                 .click();
             if (fromConversation)
                 await expect(

@@ -36,6 +36,7 @@ import {
     runNumber,
     runDuration,
     type RunDiagnostics,
+    type WorkCheckpoints,
 } from "./surface.js";
 import type { WorkspaceController } from "./workspace.js";
 import { canGenerateWorkTitle } from "./workspace.js";
@@ -169,6 +170,7 @@ type WorkspaceViewInput = {
     model: Parameters<typeof renderModelPicker>[0] | undefined;
     canExecute: boolean;
     diagnostics: ReadonlyMap<string, RunDiagnostics>;
+    checkpoints?: WorkCheckpoints;
 };
 
 export function renderWorkspace(input: WorkspaceViewInput) {
@@ -198,6 +200,7 @@ export function renderWorkspace(input: WorkspaceViewInput) {
         model,
         canExecute,
         diagnostics,
+        checkpoints,
     } = input;
     const { view, selected, activeChat, isDirectory } = navigation;
     const inbox = view === "board";
@@ -283,7 +286,9 @@ export function renderWorkspace(input: WorkspaceViewInput) {
             ? "This message will be saved as a note."
             : review
               ? canExecute
-                  ? "Send to run a follow-up."
+                  ? nextRunNeedsGitReview(work)
+                      ? "Send your follow-up, then approve its Git scope."
+                      : "Send to run a follow-up."
                   : "Connect Codex to run a follow-up."
               : work?.attention?.reason === AttentionReason.InputRequired
                 ? work.attempts.at(-1)?.status === "Waiting"
@@ -354,10 +359,9 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                 <button type="button" data-action="refresh">${icon("refresh")}Refresh now</button>
             </div>
         </details>`;
-        const changes =
-            showChanges && !review
-                ? `<button id="show-changes" class="icon-button changes-toggle" type="button" data-action="view-changes" aria-label="Changes" title="Changes" aria-expanded="${changesPreviewOpen || changesOpen}" aria-controls="${changesOpen ? "work-changes-host" : "work-changes-preview-host"}">${icon("listControls")}</button>`
-                : "";
+        const changes = showChanges
+            ? `<button id="show-changes" class="icon-button changes-toggle" type="button" data-action="view-changes" aria-label="Changes" title="${changesPreviewOpen || changesOpen ? "Hide Changes" : "Show Changes"}" aria-expanded="${changesPreviewOpen || changesOpen}" aria-controls="${changesOpen ? "work-changes-host" : "work-changes-preview-host"}">${icon("listControls")}</button>`
+            : "";
         const section = {
             settings: "Settings",
             knowledge: "Knowledge",
@@ -468,22 +472,20 @@ export function renderWorkspace(input: WorkspaceViewInput) {
         <details id="work-reference" class="work-reference"><summary class="work-disclosure">Execution details${icon("chevron", "disclosure-icon")}</summary><div class="work-reference-content work-support">
         ${w.decisions.length ? `<section class="work-section" aria-labelledby="decisions-heading"><div class="section-content"><div class="section-heading"><h3 id="decisions-heading">Decisions</h3><span class="section-count">${w.decisions.length}</span></div>${renderDecisions(w)}</div></section>` : ""}
         <section class="work-section progress-section" aria-labelledby="progress-heading"><div class="section-content"><div class="section-heading"><h3 id="progress-heading">Progress</h3></div>${renderProgress(item)}</div></section>
-        ${w.attempts.length ? `<section class="work-section executions-section" aria-labelledby="executions-heading"><div class="section-content"><div class="section-heading"><h3 id="executions-heading">Runs</h3></div>${renderExecutions(w, diagnostics)}</div></section>` : ""}
+        ${w.attempts.length ? `<section class="work-section executions-section" aria-labelledby="executions-heading"><div class="section-content"><div class="section-heading"><h3 id="executions-heading">Runs</h3></div>${renderExecutions(w, diagnostics, checkpoints)}</div></section>` : ""}
         <section class="work-section work-info" aria-labelledby="work-info-heading"><div class="section-content"><div class="section-heading"><h3 id="work-info-heading">Details</h3></div><dl class="work-properties"><dt>Created</dt><dd>${e(time(item.createdAt))}</dd><dt><button class="text-button" data-action="settings-agents">Agent ${icon("arrow")}</button></dt><dd>${e(workAgent(w)?.name ?? "Goblin")}</dd>${attempt?.target.repository ? `<dt>Repository</dt><dd class="preserve-lines">${e(attempt.target.repository.repository)}${attempt.target.repository.grant ? `<span class="repository-branch">${icon("branch")}${e(attempt.target.repository.grant.branch)}</span>` : ""}</dd>` : ""}</dl><div class="work-info-actions"><button class="text-button" data-action="clarify-request">${icon("chat")}Clarify request</button><button class="text-button" data-action="settings-github">${icon("github")}GitHub</button></div>${review ? cancelWork(w) : ""}</div></section>
         </div></details>`;
     }
     function renderSelectedWork(item: View) {
         const w = item.work;
         const reply = "Message Goblin…";
-        const patchHost = '<div id="work-changes-preview-host"></div>';
         const completionNote = w.workspace
             ? "review-completion-note"
             : undefined;
         const reviewArea = review
             ? `<section class="review-decision" aria-labelledby="review-heading"><h2 id="review-heading">Review result</h2>
-                ${patchHost}
-                <div class="review-approval">
-                    ${completionNote ? `<p id="${completionNote}">Completing this Work deletes its local workspace files.</p>` : ""}
+                ${completionNote ? `<p id="${completionNote}" class="review-completion-note">Completing this Work deletes its local workspace files.</p>` : ""}
+                <div id="result-review-actions" class="review-actions">
                     ${button("approve", "Approve & complete", true, false, completionNote)}
                 </div>
                 ${w.attempts.at(-1)?.target.repository ? gitHubRepositorySetup(w) : ""}</section>`
@@ -498,7 +500,7 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                             <button id="show-activity" class="text-button activity-trigger" data-action="toggle-activity" aria-label="Activity timeline" aria-expanded="${activityOpen}" aria-controls="work-activity">${icon("activity")}Activity</button>
                         </div>
                     </header>
-                    ${review ? "" : patchHost}
+                    <div id="work-changes-preview-host"></div>
                 </div>
                 <div class="detail-body work-thread" data-scroll="detail">
                     <div class="work-thread-content">
@@ -531,14 +533,15 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                 : proposed?.grant;
         const pendingApproval =
             approval?.status === GitRepositoryAuthorizationStatus.Pending;
-        const suggestions = w.repositoryRequest?.repositories ?? [];
+        const suggestions =
+            w.repositoryRequest?.repositories ?? w.repositoryCandidates ?? [];
         const name =
             proposed?.repository ??
             w.workspace?.repository ??
             (suggestions.length === 1 ? suggestions[0] : "");
         const preview =
             pendingApproval && grant
-                ? `<section class="github-repository-authorization" aria-label="GitHub authorization">
+                ? `<section id="git-scope-approval" class="github-repository-authorization" aria-label="GitHub authorization" tabindex="-1">
                 <header><h3>Authorize GitHub access</h3><p>Review the repository and Git actions for this Work.</p></header>
                 <dl class="execution-properties github-repository-authorization-details">
                     <dt>Repository</dt><dd>${e(proposed?.repository)}</dd>
@@ -614,6 +617,15 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                     : "Codex needs attention before Goblin can start working.";
         return `<div class="work-executor"><img src="/assets/branding/icon.svg" alt=""><div class="executor-identity"><strong>${e(workAgent(w)?.name ?? "Goblin")}</strong>${runtime ? `<span>Uses ${e(runtime)}</span>` : ""}</div>${available ? (model ? renderModelPicker(model) : "") : ""}</div>${available || w.attention?.reason === AttentionReason.Failure ? "" : `<p role="status">${notice}</p>${connectionsLoaded ? button("settings-codex", disconnected ? "Connect Codex" : "Manage Codex connection", true) : ""}`}`;
     }
+    function nextRunNeedsGitReview(w?: Work) {
+        const previous = w?.attempts.findLast(
+            (attempt) => attempt.target.repository?.grant,
+        )?.target.repository?.grant;
+        return previous
+            ? previous.allowPush &&
+                  previous.authorizationSource === "ExplicitApproval"
+            : !!w?.repositoryCandidates?.length;
+    }
     function repositoryScope(w: Work) {
         const previous = w.attempts.findLast(
             (attempt) =>
@@ -623,8 +635,23 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                         w.workspace.repository),
         )?.target.repository;
         const repository = w.workspace?.repository ?? previous?.repository;
-        if (!repository)
-            return '<p class="repository-scope">No repository attached</p>';
+        if (!repository) {
+            const candidates = w.repositoryCandidates ?? [];
+            if (candidates.length === 1) {
+                const [name] = candidates;
+                const base = repositories.find(
+                    (entry) => entry.name.toLowerCase() === name.toLowerCase(),
+                )?.defaultBranch;
+                return `<dl class="execution-properties repository-scope">
+                    <div><dt>Detected repository</dt><dd>${e(name)}</dd></div>
+                    <div><dt>Base branch</dt><dd>${e(base ?? "Repository default")}</dd></div>
+                    <div><dt>Git actions</dt><dd>Keep changes local · approval required</dd></div>
+                </dl>`;
+            }
+            if (candidates.length > 1 && w.status === WorkStatus.Ready)
+                return `<p class="repository-scope">Choose a repository before starting Codex. Found ${e(candidates.join(", "))}.</p>`;
+            return '<p class="repository-scope">Codex starts without a repository.</p>';
+        }
         const grant = previous?.grant;
         const willPublish =
             grant?.allowPush &&
@@ -695,7 +722,7 @@ export function renderWorkspace(input: WorkspaceViewInput) {
             return `<section class="decision work-state" aria-label="Current status"><p>Saving the outcome and finishing execution cleanup…</p></section>`;
         let content = "";
         if (w.status === WorkStatus.Ready)
-            content = `<h3>${attempt ? "Ready for a follow-up" : "Ready to run"}</h3>${executionSetup(w)}${repositoryScope(w)}${workConnection(w)?.availability === ConnectionAvailability.Available ? `${button("execute", attempt ? "Run follow-up" : "Run", true, !canExecute)}${gitHubRepositorySetup(w)}` : ""}`;
+            content = `<h3>${attempt ? "Ready for a follow-up" : "Ready to run"}</h3>${executionSetup(w)}${repositoryScope(w)}${workConnection(w)?.availability === ConnectionAvailability.Available ? `${button("execute", nextRunNeedsGitReview(w) ? "Review Git scope" : attempt ? "Run follow-up" : "Run", true, !canExecute)}${gitHubRepositorySetup(w)}` : ""}`;
         if (review) return "";
         if (w.attention?.reason === AttentionReason.InputRequired) {
             const decision = w.decisions.at(-1);
@@ -727,7 +754,9 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                         : "Starting Codex"
                     : attempt?.status === "Running"
                       ? "Codex running"
-                      : label(w.status);
+                      : w.status === WorkStatus.Queued
+                        ? "Queued · waiting for an available worker"
+                        : label(w.status);
             const elapsed = runDuration(
                 attempt?.startedAt ?? attempt?.claimedAt ?? attempt?.queuedAt,
                 new Date().toISOString(),
@@ -776,6 +805,6 @@ export function renderWorkspace(input: WorkspaceViewInput) {
     }
     const modal = (mobile && !sidebarCollapsed) || activityOpen;
     return `<a class="skip-link" href="#main-content">Skip to main content</a><div class="app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}">${renderHeader()}${renderSidebar()}${mobile && !sidebarCollapsed ? '<button class="sidebar-backdrop" data-action="toggle-sidebar" aria-label="Close navigation" tabindex="-1"></button>' : ""}<main id="main-content" class="main-shell" tabindex="-1" ${modal ? "inert" : ""}>
-            <div class="workspace-notices">${connectionNotice}${timezoneError ? `<div class="command-notice" role="status">${e(timezoneError)}</div>` : ""}${error ? `<div class="command-notice" role="alert">${e(error)}</div>` : ""}${submission.pending ? `<div class="command-notice" role="status">${submission.sending ? (submission.generatingTitle ? "Generating title…" : "Saving command…") : "Command unconfirmed. Inspect the saved state or resend this same command."}${!submission.sending ? button("resend", "Resend command") + button("dismiss", "Keep saved state") : ""}</div>` : ""}</div>
+            <div class="workspace-notices">${connectionNotice}${timezoneError ? `<div class="command-notice" role="status">${e(timezoneError)}</div>` : ""}${error ? `<div class="command-notice" role="alert">${e(error)}</div>` : ""}${submission.pending ? `<div class="command-notice" role="status">${submission.sending ? (submission.generatingTitle ? "Generating title…" : "Submitting…") : "Command unconfirmed. Inspect the saved state or resend this same command."}${!submission.sending ? button("resend", "Resend command") + button("dismiss", "Keep saved state") : ""}</div>` : ""}</div>
             ${view === "settings" ? '<div id="settings-host"></div>' : view === "knowledge" ? renderKnowledge() : view === "chat" ? renderChat() : view === "work" ? (item ? renderSelectedWork(item) : `<p class="board-empty" role="status">${workUnavailable ? "Work unavailable." : "Loading work…"}</p>`) : view === "new" ? renderHome() : renderBoardView()}</main>${renderActivityPanel()}${activityOpen ? '<button class="activity-backdrop" data-action="toggle-activity" aria-label="Close activity panel" tabindex="-1"></button>' : ""}</div>`;
 }
