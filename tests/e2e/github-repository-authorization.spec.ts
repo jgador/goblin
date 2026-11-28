@@ -107,10 +107,10 @@ test("chat shows enablement and exact Git scope before submitting only the saved
     await expect(
         page.getByText("Context changed. Review repository access again."),
     ).toBeVisible();
-    await expect(page.getByLabel("Git actions")).toHaveValue("message");
+    await expect(page.getByLabel("Git actions")).toHaveValue("local");
     await expect(
         page.getByRole("button", {
-            name: "Enable repository & authorize this Work",
+            name: "Enable repository & run",
         }),
     ).toHaveCount(0);
     work.repositoryAuthorization.id = "92";
@@ -125,7 +125,7 @@ test("chat shows enablement and exact Git scope before submitting only the saved
         page.getByRole("button", { name: "Show sidebar" }),
     ).toBeVisible();
     const approve = preview.getByRole("button", {
-        name: "Enable repository & authorize this Work",
+        name: "Enable repository & run",
     });
     await approve.scrollIntoViewIfNeeded();
     await expect(approve).toBeInViewport();

@@ -41,7 +41,8 @@ public sealed partial class WorkItem
         }
     }
 
-    public void AuthorizeGitRepository(long attemptId, ExecutionTarget target, DateTimeOffset now)
+    public void AuthorizeGitRepository(long attemptId, ExecutionTarget target, DateTimeOffset now,
+        GitAuthorizationSource source = GitAuthorizationSource.ExplicitApproval)
     {
         GitRepositoryAuthorization approval = RequireGitRepositoryAuthorization(attemptId);
         Require(CurrentAttempt?.CleanupPending != true, WorkRule.ReconciliationRequired);
@@ -49,6 +50,10 @@ public sealed partial class WorkItem
             WorkRule.InvalidTransition);
         Require(target == approval.Target, WorkRule.OwnershipMismatch);
         ValidateNewAttempt(attemptId, target);
+        GitRepositoryChange repository = target.GitRepository!;
+        GitRepositoryGrant grant = repository.Grant!;
+        Require(Enum.IsDefined(source) && (source == GitAuthorizationSource.ExplicitApproval ||
+            !approval.EnableGitRepository && !grant.AllowPush && !grant.AllowPullRequest), WorkRule.OwnershipMismatch);
         if (approval.Retry)
         {
             Require(CurrentAttempt?.Status == AttemptStatus.Failed, WorkRule.InvalidTransition);
@@ -66,7 +71,11 @@ public sealed partial class WorkItem
             prior.Status = AttemptStatus.Succeeded;
             prior.FinishedAt ??= now;
         }
-        GitRepositoryAuthorization = approval with { Status = GitRepositoryAuthorizationStatus.Authorized, AnsweredAt = now };
+        var authorizedRepository = new GitRepositoryChange(repository.GitRepository, repository.GitAuthorName,
+            repository.GitAuthorEmail, grant with { AuthorizationSource = source })
+        { RequestedBy = repository.RequestedBy };
+        target = new(target.Runtime, target.ConnectionId, target.RequestedModel, authorizedRepository, target.RequestedEffort);
+        GitRepositoryAuthorization = approval with { Target = target, Status = GitRepositoryAuthorizationStatus.Authorized, AnsweredAt = now };
         GitRepositoryRequest = null;
         Record(WorkEventKind.GitRepositoryAuthorized, now, attemptId, text: target.GitRepository!.GitRepository);
         Queue(attemptId, target, now);

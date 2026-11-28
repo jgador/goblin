@@ -124,4 +124,23 @@ public sealed class GitRepositoryAuthorizationTests
         grant = Target(10, true).GitRepository!.Grant!;
         Assert.Throws<WorkRuleException>(() => grant.Authorize(1, 10, "owner/repo", "owner/repo", grant.Branch, GitRepositoryOperationKind.PullRequest));
     }
+
+    [Fact]
+    public void RemoteOperationsRequireTheSavedExplicitApproval()
+    {
+        WorkItem work = Ready();
+        ExecutionTarget target = Target(10, push: true, pr: true);
+        work.PrepareGitRepositoryAuthorization(10, target, false, false, Now);
+        GitRepositoryGrant proposal = target.GitRepository!.Grant!;
+        Assert.False(proposal.PublishesChanges());
+        Assert.False(proposal.AllowsOperation(GitRepositoryOperationKind.PullRequest));
+        Assert.Throws<WorkRuleException>(() => work.AuthorizeGitRepository(10, target, Now, GitAuthorizationSource.EnabledRepository));
+        Assert.Throws<WorkRuleException>(() => work.AuthorizeGitRepository(10, target, Now, GitAuthorizationSource.PreviousRun));
+        Assert.Empty(work.Attempts);
+        work.AuthorizeGitRepository(10, target, Now);
+        GitRepositoryGrant grant = work.CurrentAttempt!.Target.GitRepository!.Grant!;
+        Assert.Equal(GitAuthorizationSource.ExplicitApproval, grant.AuthorizationSource);
+        Assert.True(grant.PublishesChanges());
+        Assert.True(grant.AllowsOperation(GitRepositoryOperationKind.PullRequest));
+    }
 }

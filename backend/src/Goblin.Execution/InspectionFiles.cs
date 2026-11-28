@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Net.WebSockets;
 using System.Text.Json;
@@ -10,12 +11,23 @@ namespace Goblin.Execution;
 
 public static class InspectionFiles
 {
-    public static async Task<WorkspaceFilesResponse> ReadAsync(KubernetesApi api, InspectionAllocation session, string? path, CancellationToken token)
+    public static Task<WorkspaceFilesResponse> ReadAsync(KubernetesApi api, InspectionAllocation session, string? path, CancellationToken token)
+    {
+        string[] command = path is null ? ["dotnet", "/app/Goblin.Web.dll", "--workspace-files"]
+            : ["dotnet", "/app/Goblin.Web.dll", "--workspace-files", path];
+        return ReadAsync<WorkspaceFilesResponse>(api, session, command, null, token);
+    }
+
+    public static Task<WorkspaceRunDiagnostic[]> ReadDiagnosticsAsync(KubernetesApi api, InspectionAllocation session,
+        long attemptId, int lastTurn, CancellationToken token) =>
+        ReadAsync<WorkspaceRunDiagnostic[]>(api, session, ["dotnet", "/app/Goblin.Web.dll", "--workspace-run-diagnostics",
+            attemptId.ToString(CultureInfo.InvariantCulture), lastTurn.ToString(CultureInfo.InvariantCulture)], ExecutionFiles.Json, token);
+
+    private static async Task<T> ReadAsync<T>(KubernetesApi api, InspectionAllocation session, string[] command,
+        JsonSerializerOptions? json, CancellationToken token) where T : class
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
-        string[] command = path is null ? ["dotnet", "/app/Goblin.Web.dll", "--workspace-files"]
-            : ["dotnet", "/app/Goblin.Web.dll", "--workspace-files", path];
         using ClientWebSocket socket = await api.ExecAsync(InspectionHost.NamespaceFor(session), InspectionHost.Name(session.Id), "inspect", command, false, deadline.Token);
         using var output = new MemoryStream();
         using var status = new MemoryStream();
@@ -36,7 +48,7 @@ public static class InspectionFiles
             {
                 WorkspaceExecStatus? result = JsonSerializer.Deserialize<WorkspaceExecStatus>(status.ToArray());
                 if (result?.Status != "Success") throw new IOException("Workspace read failed.");
-                return JsonSerializer.Deserialize<WorkspaceFilesResponse>(output.ToArray()) ?? throw new IOException("Workspace read failed.");
+                return JsonSerializer.Deserialize<T>(output.ToArray(), json) ?? throw new IOException("Workspace read failed.");
             }
             channel = -1;
         }

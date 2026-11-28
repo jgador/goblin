@@ -1,5 +1,5 @@
 import { WorkStatus, AttentionReason, WorkEventKind } from "../api/values.js";
-import type { Work, View, Conversation } from "./contracts.js";
+import type { Work, View, Conversation, Attempt } from "./contracts.js";
 import { icon, escapeHtml as e, failureLabels } from "./presentation.js";
 import { formatTimestamp } from "../settings/timezone.js";
 
@@ -62,7 +62,7 @@ export function renderProgress(item: View) {
             ? "Work cancelled"
             : w.status === WorkStatus.Ready
               ? attempt
-                  ? "Ready for another attempt"
+                  ? "Ready for a follow-up"
                   : "Ready to start"
               : w.attention
                 ? label(w.attention.reason)
@@ -81,7 +81,7 @@ export function renderProgress(item: View) {
             done: hasResult,
             state: hasResult ? "Result available" : executionText,
             evidence: attempt
-                ? `Attempt ${attempt.id} · ${label(attempt.status)}. ${result?.requestedChanges ? "Changes were requested on this result." : "Execution status does not by itself complete Work."}`
+                ? `Run ${runNumber(w, attempt.id)} · ${label(attempt.status)}. ${result?.requestedChanges ? "Changes were requested on this result." : "Execution status does not by itself complete Work."}`
                 : "No execution has been started.",
         },
         {
@@ -118,7 +118,7 @@ export function renderDecisions(w: Work) {
         w.decisions
             .map(
                 (d) =>
-                    `<details class="durable-row" id="decision-${e(d.id)}"><summary>${icon(d.answer ? "circleCheck" : "wait")}<span class="row-title">${e(d.question)}</span><span class="row-meta">${d.answer ? "Answered" : "Awaiting input"}</span>${icon("chevron", "disclosure-icon")}</summary><div class="inspection">${d.answer ? `<p class="preserve-lines">${e(d.answer)}</p>` : "<p>This question needs an answer before work can continue.</p>"}<p class="inspection-meta">${d.attemptId ? `Requested in attempt ${e(d.attemptId)} · ` : ""}${e(timestamp(d.requestedAt))}${d.answeredAt ? `<br>Answer recorded ${e(timestamp(d.answeredAt))}` : ""}</p></div></details>`,
+                    `<details class="durable-row" id="decision-${e(d.id)}"><summary>${icon(d.answer ? "circleCheck" : "wait")}<span class="row-title">${e(d.question)}</span><span class="row-meta">${d.answer ? "Answered" : "Awaiting input"}</span>${icon("chevron", "disclosure-icon")}</summary><div class="inspection">${d.answer ? `<p class="preserve-lines">${e(d.answer)}</p>` : "<p>This question needs an answer before work can continue.</p>"}<p class="inspection-meta">${d.attemptId ? `Requested in Run ${runNumber(w, d.attemptId)} · ` : ""}${e(timestamp(d.requestedAt))}${d.answeredAt ? `<br>Answer recorded ${e(timestamp(d.answeredAt))}` : ""}</p></div></details>`,
             )
             .join("") || '<p class="section-empty">No decisions yet.</p>'
     );
@@ -137,7 +137,7 @@ type Output = {
 
 function outputRows(
     outputs: Output[],
-    collection: "outputs" | "executions",
+    collection: "outputs" | "runs",
     expandResult = false,
 ) {
     outputs.sort(
@@ -161,6 +161,11 @@ function outputRows(
 }
 
 export function renderOutputs(w: Work) {
+    const latest = w.attempts.at(-1);
+    const missingResult =
+        latest &&
+        ["Failed", "Uncertain", "Cancelled"].includes(latest.status) &&
+        !w.results.some((result) => result.attemptId === latest.id);
     const outputs = [
         ...w.results.toReversed().map((r) => ({
             at: r.approvedAt ?? r.proposedAt,
@@ -173,8 +178,11 @@ export function renderOutputs(w: Work) {
                   : "Proposed result",
             type: "Result",
             isResult: true,
-            description: r.text,
-            body: `<div class="preserve-lines">${e(r.text)}</div><p class="inspection-meta">Attempt ${e(r.attemptId)}${r.approvedAt ? ` · Approved ${e(timestamp(r.approvedAt))}` : ""}</p>${r.requestedChanges ? `<p class="preserve-lines">Requested changes: ${e(r.requestedChanges)}</p>` : ""}`,
+            description: `Run ${runNumber(w, r.attemptId)}`,
+            body: focusLink(
+                `answer-${r.attemptId}`,
+                "View result in conversation",
+            ),
         })),
         ...w.artifacts.toReversed().map((a) => ({
             at: a.createdAt,
@@ -183,89 +191,405 @@ export function renderOutputs(w: Work) {
             title: a.name,
             type: "Artifact",
             description: a.reference,
-            body: `<p>${/^https:\/\/github\.com\//.test(a.reference) ? `<a href="${e(a.reference)}" rel="noreferrer" target="_blank">Open on GitHub ${icon("arrow")}</a>` : "Preview unavailable for this artifact."}</p><p class="inspection-meta preserve-lines">${e(a.reference)}</p>${a.attemptId ? `<p class="inspection-meta">Attempt ${e(a.attemptId)}</p>` : ""}`,
+            body: `<p>${/^https:\/\/github\.com\//.test(a.reference) ? `<a href="${e(a.reference)}" rel="noreferrer" target="_blank">Open on GitHub ${icon("arrow")}</a>` : "Preview unavailable for this artifact."}</p><p class="inspection-meta preserve-lines">${e(a.reference)}</p>${a.attemptId ? `<p class="inspection-meta">Run ${runNumber(w, a.attemptId)}</p>` : ""}`,
         })),
     ];
     return (
-        outputRows(outputs, "outputs", true) ||
-        '<p class="section-empty">No saved outputs yet.</p>'
+        (missingResult
+            ? `<p class="section-empty">Run ${runNumber(w, latest.id)} · No result saved</p>`
+            : "") +
+        (outputRows(outputs, "outputs", true) ||
+            '<p class="section-empty">No saved outputs yet.</p>')
     );
 }
 
-export function renderExecutions(w: Work) {
-    const outputs = w.attempts.toReversed().map((a) => ({
-        at: a.finishedAt ?? a.startedAt ?? a.queuedAt,
-        id: `execution-${a.id}`,
-        icon: "activity",
-        title: `${a.target.runtime} · ${label(a.status)}`,
-        type: "Execution",
-        description: `Attempt ${a.id} · ${timestamp(a.startedAt ?? a.queuedAt)}`,
-        body: `<dl class="execution-properties"><dt>Attempt</dt><dd>${e(a.id)}</dd><dt>Runtime turn</dt><dd>${a.turnNumber ?? 1}</dd><dt>Agent</dt><dd>${e(a.agentId ?? "Not recorded")}</dd><dt>Runtime</dt><dd>${e(a.target.runtime)}</dd><dt>Requested model</dt><dd>${e(a.target.requestedModel ?? "Codex default")}</dd><dt>Reasoning effort</dt><dd>${e(a.target.requestedEffort ? effortLabel(a.target.requestedEffort) : "Model default")}</dd><dt>Reported model</dt><dd>${e(a.session?.model ?? "Model not reported")}</dd><dt>Started</dt><dd>${e(timestamp(a.startedAt))}</dd><dt>Finished</dt><dd>${e(timestamp(a.finishedAt))}</dd>${a.environmentReference ? `<dt>Environment</dt><dd>${e(a.environmentReference)}</dd>` : ""}${a.target.repository ? `<dt>Repository</dt><dd>${e(a.target.repository.repository)}${a.target.repository.grant ? ` · ${e(a.target.repository.grant.branch)} · @${e(a.target.repository.grant.login)}` : ""}</dd>` : ""}${a.failure ? `<dt>Failure</dt><dd>${e(failureLabels[a.failure])}</dd>` : ""}${a.cleanupPending ? "<dt>Cleanup</dt><dd>Pending</dd>" : ""}</dl>${a.priorTurns?.length ? `<details class="execution-events"><summary>Previous runtime turns (${a.priorTurns.length})</summary>${a.priorTurns.map((t) => `<p class="inspection-meta">Turn ${t.number} · ${e(t.session?.model ?? "Model not reported")} · ${e(timestamp(t.startedAt))}${t.checkpointId ? " · Checkpoint saved" : ""}</p>`).join("")}</details>` : ""}${
-            w.history.filter((h) => h.attemptId === a.id).length
-                ? `<details class="execution-events" id="execution-events-${e(a.id)}"><summary>Execution history</summary>${w.history
-                      .filter((h) => h.attemptId === a.id)
-                      .map(
-                          (h) =>
-                              `<p class="inspection-meta">${e(timestamp(h.occurredAt))} · ${e(label(h.kind))}</p>${h.text ? `<p class="preserve-lines">${e(h.text)}</p>` : ""}`,
-                      )
-                      .join("")}</details>`
-                : ""
-        }`,
-    }));
-    return outputRows(outputs, "executions");
+export function runNumber(w: Work, id: string | undefined) {
+    return w.attempts.findIndex((attempt) => attempt.id === id) + 1;
 }
 
-// Explicit product events only. Claims, cleanup bookkeeping, and runtime progress
-// reports stay in execution inspection; a runtime narrative is not a milestone.
-const eventNames: Partial<Record<WorkEventKind, string>> = {
-    Renamed: "Work renamed",
-    [WorkEventKind.Created]: "Work created",
-    [WorkEventKind.Assigned]: "Agent assigned",
-    [WorkEventKind.ExecutionQueued]: "Work queued",
-    [WorkEventKind.ExecutionStarted]: "Work started",
-    [WorkEventKind.ExecutionFailed]: "Execution failed",
-    [WorkEventKind.ExecutionUncertain]: "Execution needs reconciliation",
-    [WorkEventKind.ExecutionStopped]: "Execution stopped",
-    [WorkEventKind.RetryRequested]: "Retry requested",
-    [WorkEventKind.InputRequested]: "Input requested",
-    [WorkEventKind.ExecutionContinued]: "Execution continued",
-    [WorkEventKind.WorkspaceSaved]: "Git checkpoint recorded",
-    [WorkEventKind.WorkspaceReleased]: "Sandbox suspended",
-    [WorkEventKind.InputProvided]: "Input provided",
-    [WorkEventKind.GitRepositoryDenied]: "Repository access declined",
-    [WorkEventKind.GitRepositoryAuthorizationInvalidated]:
-        "Repository authorization needs review",
-    [WorkEventKind.GitRepositoryRequested]: "Repository access requested",
-    [WorkEventKind.GitRepositoryAuthorized]: "Repository access authorized",
-    [WorkEventKind.ResultProposed]: "Result proposed",
-    [WorkEventKind.ChangesRequested]: "Changes requested",
-    [WorkEventKind.ResultApproved]: "Result approved",
-    [WorkEventKind.CancellationRequested]: "Cancellation requested",
-    [WorkEventKind.Cancelled]: "Work cancelled",
-    [WorkEventKind.ContextAdded]: "Context added",
-    [WorkEventKind.ArtifactRecorded]: "Artifact recorded",
-    [WorkEventKind.CleanupRequired]: "Cleanup needs attention",
-    [WorkEventKind.CleanupFailed]: "Cleanup failed",
+export type RunDiagnostic = {
+    turn: number;
+    allocation: number;
+    outcome: string;
+    finishedAt: string;
+    phases: { stage: string; startedAt: string }[];
 };
-const humanEvents = new Set<WorkEventKind>([
-    WorkEventKind.Created,
-    WorkEventKind.Assigned,
-    WorkEventKind.RetryRequested,
-    WorkEventKind.InputProvided,
-    WorkEventKind.GitRepositoryAuthorized,
-    WorkEventKind.ChangesRequested,
-    WorkEventKind.ResultApproved,
-    WorkEventKind.CancellationRequested,
-    WorkEventKind.ContextAdded,
+export type RunDiagnostics = "loading" | "unavailable" | RunDiagnostic[];
+
+function renderDiagnostics(state?: RunDiagnostics) {
+    if (!state) return "";
+    if (state === "loading") return "<p>Reading workspace diagnostics…</p>";
+    if (state === "unavailable" || !state.length)
+        return "<p>Workspace diagnostics unavailable.</p>";
+    return state
+        .map(
+            (
+                turn,
+            ) => `<p>Turn ${turn.turn} · Allocation ${turn.allocation} · ${e(label(turn.outcome))} · ${e(timestamp(turn.finishedAt))}</p>
+        <ol>${turn.phases.map((phase) => `<li>${e(label(phase.stage))} · ${e(timestamp(phase.startedAt))}</li>`).join("")}</ol>`,
+        )
+        .join("");
+}
+
+export function runDuration(from?: string, to?: string) {
+    const seconds = Math.max(
+        0,
+        Math.floor((Date.parse(to ?? "") - Date.parse(from ?? "")) / 1000),
+    );
+    if (!Number.isFinite(seconds)) return "";
+    return seconds < 60
+        ? String(seconds) + "s"
+        : Math.floor(seconds / 60) + "m " + (seconds % 60) + "s";
+}
+
+function runTrigger(w: Work, a: Attempt) {
+    const index = runNumber(w, a.id) - 1;
+    const previous = w.attempts[index - 1];
+    if (!previous) return { label: "First run" };
+    const queued = w.history.find(
+        (h) => h.kind === WorkEventKind.ExecutionQueued && h.attemptId === a.id,
+    );
+    const trigger = w.history.findLast(
+        (h) =>
+            h.attemptId === previous.id &&
+            (!queued || Number(h.sequence) < Number(queued.sequence)) &&
+            (h.kind === WorkEventKind.ChangesRequested ||
+                h.kind === WorkEventKind.RetryRequested ||
+                h.kind === WorkEventKind.InputProvided),
+    );
+    if (
+        trigger?.kind === WorkEventKind.RetryRequested ||
+        (!trigger && previous.status === "Failed")
+    )
+        return {
+            label: "Retry",
+            ref: "execution-" + previous.id,
+            refLabel: "Previous run",
+        };
+    if (trigger)
+        return {
+            label: "Follow-up",
+            ref: "message-" + trigger.sequence,
+            refLabel: "View prompt",
+        };
+    return {
+        label: workHandoff(previous, a) ? "Repository handoff" : "Follow-up",
+    };
+}
+
+function workHandoff(previous: Attempt, current: Attempt) {
+    return !previous.target.repository && !!current.target.repository;
+}
+
+function focusLink(id: string, text: string) {
+    return (
+        '<button type="button" class="text-button" data-action="inspect-output" data-id="' +
+        e(id) +
+        '">' +
+        e(text) +
+        "</button>"
+    );
+}
+
+function runStatus(a: Attempt) {
+    if (a.status === "CancellationRequested") return "Stopping";
+    if (a.status === "Waiting") return "Waiting for input";
+    if (a.status === "Uncertain") return "Outcome unconfirmed";
+    if (a.status === "Starting")
+        return a.target.repository
+            ? "Preparing repository workspace"
+            : "Starting Codex";
+    if (a.status === "Running") return "Codex running";
+    return label(a.status);
+}
+
+export function runOutcome(w: Work, a: Attempt) {
+    const grant = a.target.repository?.grant;
+    const effects = (w.gitEffects ?? []).filter(
+        (effect) => effect.attemptId === a.id,
+    );
+    const lastEffect = effects.at(-1);
+    const failure =
+        lastEffect?.state === "Failed"
+            ? lastEffect.operation === "publish"
+                ? "Branch publish failed."
+                : "Draft PR creation failed."
+            : a.failure && failureLabels[a.failure];
+    const lines = effects.map((effect) => {
+        const publish = effect.operation === "publish";
+        const subject = publish ? "Branch publish" : "Draft PR creation";
+        const outcome =
+            effect.state === "Succeeded"
+                ? publish
+                    ? "Published " +
+                      (grant?.branch ?? "the Work branch") +
+                      (effect.commit ? " at " + effect.commit.slice(0, 7) : "")
+                    : "Draft PR confirmed"
+                : effect.state === "Failed"
+                  ? subject + " failed"
+                  : effect.state === "Queued"
+                    ? subject + " queued"
+                    : publish
+                      ? "Checking branch publish outcome"
+                      : "Checking draft PR creation outcome";
+        const url =
+            effect.url && /^https:\/\/github\.com\//.test(effect.url)
+                ? effect.url
+                : "";
+        return (
+            "<li>" +
+            (url
+                ? '<a href="' +
+                  e(url) +
+                  '" target="_blank" rel="noreferrer">' +
+                  e(outcome) +
+                  "</a>"
+                : e(outcome)) +
+            "</li>"
+        );
+    });
+    const hasResult = w.results.some((r) => r.attemptId === a.id);
+    const terminal = ["Succeeded", "Failed", "Cancelled", "Uncertain"].includes(
+        a.status,
+    );
+    const checkpoint =
+        a.checkpointId ??
+        a.priorTurns?.findLast((turn) => turn.checkpointId)?.checkpointId;
+    const uncertainAt = w.history.findLast(
+        (h) =>
+            h.attemptId === a.id && h.kind === WorkEventKind.ExecutionUncertain,
+    )?.occurredAt;
+    const stoppedAt = w.history.findLast(
+        (h) =>
+            h.attemptId === a.id && h.kind === WorkEventKind.ExecutionStopped,
+    )?.occurredAt;
+    const requested = w.history.findLast(
+        (h) =>
+            h.attemptId === a.id &&
+            h.kind === WorkEventKind.ReconciliationRequested,
+    );
+    const checked = w.history.findLast(
+        (h) =>
+            h.attemptId === a.id &&
+            h.kind === WorkEventKind.ReconciliationChecked,
+    );
+    const elapsed = runDuration(uncertainAt, stoppedAt);
+    const result = hasResult
+        ? focusLink("answer-" + a.id, "View result")
+        : terminal
+          ? "No result saved."
+          : "";
+    const lastSaved = w.attempts.findLast(
+        (run) =>
+            run.checkpointId ||
+            run.priorTurns?.some((turn) => turn.checkpointId),
+    );
+    const saved = a.target.repository
+        ? checkpoint
+            ? lastSaved !== a ||
+              w.status === WorkStatus.Completed ||
+              w.status === WorkStatus.Cancelled
+                ? "Checkpoint recorded."
+                : '<button type="button" class="text-button" data-action="open-saved-changes">View saved changes</button>'
+            : terminal
+              ? "No checkpoint saved."
+              : ""
+        : "";
+    return (
+        (failure && lastEffect?.state !== "Failed"
+            ? "<p>" + e(failure) + "</p>"
+            : "") +
+        (lines.length
+            ? '<ul class="run-effects">' + lines.join("") + "</ul>"
+            : "") +
+        (result || saved
+            ? '<p class="run-links">' +
+              [result, saved].filter(Boolean).join(" ") +
+              "</p>"
+            : "") +
+        (elapsed
+            ? "<p>Stop confirmed after " + e(elapsed) + " of uncertainty.</p>"
+            : "") +
+        (requested
+            ? "<p>Check requested " +
+              e(timestamp(requested.occurredAt)) +
+              ".</p>"
+            : "") +
+        (checked
+            ? "<p>Last check " +
+              e(timestamp(checked.occurredAt)) +
+              ". " +
+              e(checked.text) +
+              "</p>"
+            : "") +
+        (a.cleanupFailed ? "<p>Workspace cleanup needs attention.</p>" : "")
+    );
+}
+
+function runHeading(w: Work, a: Attempt) {
+    const stopped =
+        a.status === "Failed" &&
+        w.history.some(
+            (event) =>
+                event.attemptId === a.id &&
+                event.kind === WorkEventKind.ExecutionStopped,
+        );
+    return [
+        "Run " + runNumber(w, a.id),
+        runTrigger(w, a).label,
+        runStatus(a),
+        ...(stopped ? ["Stop confirmed"] : []),
+    ].join(" · ");
+}
+
+function runSummary(w: Work, a: Attempt) {
+    const trigger = runTrigger(w, a);
+    const grant = a.target.repository?.grant;
+    const prior = w.attempts[runNumber(w, a.id) - 2]?.target.repository?.grant;
+    const source =
+        grant?.authorizationSource === "ExplicitApproval"
+            ? "Explicit approval"
+            : grant?.authorizationSource === "PreviousRun"
+              ? "Previous run’s scope"
+              : grant?.authorizationSource === "EnabledRepository"
+                ? "Enabled repository"
+                : "Source unrecorded";
+    const git = !grant?.allowPush
+        ? "Keep changes local"
+        : grant.allowPullRequest
+          ? "Push and open a draft PR"
+          : "Push to Work branch";
+    const scopeChanged =
+        prior &&
+        grant &&
+        (prior.baseBranch !== grant.baseBranch ||
+            prior.allowPush !== grant.allowPush ||
+            prior.allowPullRequest !== grant.allowPullRequest ||
+            prior.login !== grant.login);
+    const uncertainAt = w.history.findLast(
+        (event) =>
+            event.attemptId === a.id &&
+            event.kind === WorkEventKind.ExecutionUncertain,
+    )?.occurredAt;
+    const timing = [
+        [runDuration(a.queuedAt, a.claimedAt), "queued"],
+        [runDuration(a.claimedAt, a.startedAt), "preparing"],
+        [
+            runDuration(a.startedAt, uncertainAt ?? a.finishedAt),
+            "through execution",
+        ],
+    ];
+    const parts =
+        (a.turnNumber ?? 1) > 1
+            ? [`${a.turnNumber} turns`]
+            : timing
+                  .filter(([duration]) => duration)
+                  .map(([duration, phase]) => `${duration} ${phase}`);
+    return (
+        runOutcome(w, a) +
+        (trigger.ref
+            ? "<p>" + focusLink(trigger.ref, trigger.refLabel) + "</p>"
+            : "") +
+        (parts.length
+            ? '<p class="inspection-meta">' + e(parts.join(" · ")) + "</p>"
+            : "") +
+        (grant
+            ? "<p>" +
+              (scopeChanged ? "<strong>Git scope changed</strong><br>" : "") +
+              e(a.target.repository?.repository) +
+              " · " +
+              e(grant.baseBranch) +
+              " → " +
+              e(grant.branch) +
+              "<br>" +
+              e(git) +
+              " · " +
+              e(source) +
+              "</p>"
+            : "")
+    );
+}
+
+export function renderExecutions(
+    w: Work,
+    diagnostics: ReadonlyMap<string, RunDiagnostics>,
+) {
+    const outputs = w.attempts.toReversed().map((a) => {
+        const closed =
+            w.status === WorkStatus.Completed ||
+            w.status === WorkStatus.Cancelled;
+        const latest = w.attempts.at(-1);
+        const canInspect =
+            !!w.workspace &&
+            !closed &&
+            !latest?.cleanupPending &&
+            (latest?.releaseWorkspace ?? true) &&
+            ["Succeeded", "Failed", "Waiting"].includes(latest?.status ?? "");
+        const technical = a.target.repository
+            ? closed || !w.workspace
+                ? "<p>Workspace diagnostics unavailable.</p>"
+                : canInspect
+                  ? `<button type="button" class="secondary" data-action="run-diagnostics" data-id="${e(a.id)}" ${diagnostics.get(a.id) === "loading" ? "disabled" : ""}>Read workspace diagnostics</button><div role="status">${renderDiagnostics(diagnostics.get(a.id))}</div>`
+                  : "<p>Workspace diagnostics are available after compute is released.</p>"
+            : "<p>No repository workspace for this run.</p>";
+        const properties = [
+            ["Run ID", a.id],
+            ["Agent", a.agentId ?? "Not recorded"],
+            ["Runtime", a.target.runtime],
+            ["Requested model", a.target.requestedModel ?? "Codex default"],
+            [
+                "Reasoning effort",
+                a.target.requestedEffort
+                    ? effortLabel(a.target.requestedEffort)
+                    : "Model default",
+            ],
+            ["Reported model", a.session?.model ?? "Model not reported"],
+            ["Workspace", a.environmentReference],
+            ["Queued", a.queuedAt && timestamp(a.queuedAt)],
+            ["Claimed", a.claimedAt && timestamp(a.claimedAt)],
+            ["Started", a.startedAt && timestamp(a.startedAt)],
+            ["Finished", a.finishedAt && timestamp(a.finishedAt)],
+        ]
+            .filter(([, value]) => value)
+            .map(([name, value]) => `<dt>${e(name)}</dt><dd>${e(value)}</dd>`)
+            .join("");
+        return {
+            at: a.queuedAt,
+            id: "execution-" + a.id,
+            icon: "activity",
+            title: runHeading(w, a),
+            type: "Run",
+            description: timestamp(a.startedAt ?? a.queuedAt),
+            body:
+                runSummary(w, a) +
+                `<details class="execution-events" id="technical-${e(a.id)}"><summary>Technical details</summary>
+                    <dl class="execution-properties">${properties}</dl>${technical}
+                </details>`,
+        };
+    });
+    return outputRows(outputs, "runs");
+}
+
+const significantEvents = new Map<WorkEventKind, string>([
+    [WorkEventKind.Created, "Work created"],
+    [WorkEventKind.Renamed, "Work renamed"],
+    [WorkEventKind.GitRepositoryDenied, "Git scope declined"],
+    [
+        WorkEventKind.GitRepositoryAuthorizationInvalidated,
+        "Git scope needs review",
+    ],
+    [WorkEventKind.ResultApproved, "Result approved"],
+    [WorkEventKind.CancellationRequested, "Cancellation requested"],
+    [WorkEventKind.Cancelled, "Work cancelled"],
+    [WorkEventKind.ContextAdded, "Message saved"],
 ]);
+
 const conversationEvents = new Set<WorkEventKind>([
     WorkEventKind.ContextAdded,
     WorkEventKind.InputProvided,
     WorkEventKind.ChangesRequested,
     WorkEventKind.ResultProposed,
     WorkEventKind.InputRequested,
-    WorkEventKind.ExecutionContinued,
-    WorkEventKind.WorkspaceReleased,
 ]);
 
 export function renderActivity(w?: Work) {
@@ -275,26 +599,59 @@ export function renderActivity(w?: Work) {
             icon("activity") +
             "<p>Select Work to see activity.</p></div>"
         );
-    // Linked conversation messages already become ContextAdded history records.
-    // Render the durable sequence once; do not invent connector provenance.
+    const runs = w.attempts.map((a) => {
+        const effects = (w.gitEffects ?? []).filter(
+            (effect) => effect.attemptId === a.id,
+        );
+        const published = effects.some(
+            (effect) =>
+                effect.operation === "publish" && effect.state === "Succeeded",
+        );
+        const pr = effects.findLast(
+            (effect) => effect.operation === "pull-request",
+        );
+        const result = w.results.some((value) => value.attemptId === a.id);
+        const preview = [
+            published && "Branch published",
+            pr &&
+                (pr.state === "Succeeded"
+                    ? "Draft PR confirmed"
+                    : pr.state === "Failed"
+                      ? "Draft PR failed"
+                      : "Draft PR outcome pending"),
+            result && "Result saved",
+            runDuration(a.queuedAt, a.finishedAt),
+        ]
+            .filter(Boolean)
+            .join(" · ");
+        return {
+            at: a.queuedAt ?? a.startedAt ?? "",
+            html: `<li class="activity-item"><span class="activity-icon">${icon("activity")}</span><details id="activity-run-${e(a.id)}">
+                <summary><span class="activity-title">${e(runHeading(w, a))}</span>${preview ? `<span class="activity-preview">${e(preview)}</span>` : ""}${icon("chevron", "disclosure-icon")}</summary>
+                <div class="activity-context">${runSummary(w, a)}${focusLink("execution-" + a.id, "Open run details")}</div>
+            </details></li>`,
+        };
+    });
+    const actions = w.history
+        .filter((h) => significantEvents.has(h.kind))
+        .map((h) => {
+            const at = e(h.occurredAt);
+            const exactTime = e(timestamp(h.occurredAt));
+            return {
+                at: h.occurredAt,
+                html: `<li class="activity-item"><span class="activity-icon">${icon("chat")}</span><details id="event-${e(h.sequence)}">
+                    <summary><span class="activity-label"><span class="activity-title">${e(significantEvents.get(h.kind))}</span><time datetime="${at}" title="${exactTime}">${e(relativeTime(h.occurredAt))}</time></span>${icon("chevron", "disclosure-icon")}</summary>
+                    <div class="activity-context">${h.kind === WorkEventKind.ContextAdded ? focusLink("message-" + h.sequence, "View message") : `<p><time datetime="${at}">${exactTime}</time></p>`}</div>
+                </details></li>`,
+            };
+        });
     return (
-        `<ol class="activity-timeline">${w.history
-            .filter((h) => eventNames[h.kind])
-            .map((h) => {
-                const source = humanEvents.has(h.kind)
-                    ? "Goblin Web"
-                    : [
-                            WorkEventKind.InputRequested,
-                            WorkEventKind.ResultProposed,
-                        ].some((value) => value === h.kind)
-                      ? "Agent"
-                      : "Goblin";
-                return `<li class="activity-item"><span class="activity-icon">${icon(source === "Goblin Web" ? "chat" : source === "Agent" ? "spark" : "activity")}</span><details id="event-${e(h.sequence)}"><summary><span class="activity-source">${source}<time datetime="${e(h.occurredAt)}" title="${e(timestamp(h.occurredAt))}">${e(relativeTime(h.occurredAt))}</time></span><span class="activity-title">${e(eventNames[h.kind])}</span>${h.text ? `<span class="activity-preview">${e(h.text)}</span>` : ""}${h.failure ? `<span class="activity-preview">${e(failureLabels[h.failure])}</span>` : ""}</summary><div class="activity-context">${h.text ? `<p class="preserve-lines">${e(h.text)}</p>` : ""}<p>${e(timestamp(h.occurredAt))}</p>${h.attemptId ? `<button class="text-button" data-action="inspect-output" data-id="execution-${e(h.attemptId)}">Attempt ${e(h.attemptId)} ${icon("arrow")}</button>` : ""}</div></details></li>`;
-            })
-            .join("")}</ol>` +
-        (w.history.some((h) => eventNames[h.kind])
-            ? ""
-            : '<p class="section-empty">No activity recorded yet.</p>')
+        '<ol class="activity-timeline">' +
+        [...runs, ...actions]
+            .sort((a, b) => b.at.localeCompare(a.at))
+            .map((entry) => entry.html)
+            .join("") +
+        "</ol>"
     );
 }
 
@@ -313,18 +670,20 @@ export function renderConversation(
         fromAgent: boolean,
         at?: string,
         note = "",
+        id = "",
     ) =>
-        `<article class="context-message ${fromAgent ? "agent-message" : "user-message"}"><p class="message-name">${fromAgent ? '<img src="/assets/branding/icon.svg" alt="">' + e(agent) : "You"}${note ? `<span>${e(note)}</span>` : ""}${at ? `<time datetime="${e(at)}" title="${e(timestamp(at))}">${e(relativeTime(at))}</time>` : ""}</p><p class="message-body preserve-lines">${e(text)}</p></article>`;
+        `<article id="${e(id)}" tabindex="-1" class="context-message ${fromAgent ? "agent-message" : "user-message"}"><p class="message-name">${fromAgent ? '<img src="/assets/branding/icon.svg" alt="">' + e(agent) : "You"}${note ? `<span>${e(note)}</span>` : ""}${at ? `<time datetime="${e(at)}" title="${e(timestamp(at))}">${e(relativeTime(at))}</time>` : ""}</p><p class="message-body preserve-lines">${e(text)}</p></article>`;
     const resultMessage = (result: Work["results"][number], at?: string) => {
         const content = message(
             result.text,
             true,
             at,
-            result.approvedAt ? "Approved result" : "",
+            `Run ${runNumber(w, result.attemptId)}${result.approvedAt ? " · Approved" : ""}`,
+            `answer-${result.attemptId}`,
         );
         return result === review ? content + reviewArea : content;
     };
-    for (const event of w.history) {
+    for (const [index, event] of w.history.entries()) {
         if (!conversationEvents.has(event.kind)) continue;
         if (event.kind === WorkEventKind.ResultProposed && event.attemptId) {
             const result = results.get(event.attemptId);
@@ -340,9 +699,25 @@ export function renderConversation(
             event.kind === WorkEventKind.InputRequested;
         const note =
             event.kind === WorkEventKind.ChangesRequested
-                ? "Requested changes"
-                : "";
-        messages.push(message(event.text, fromAgent, event.occurredAt, note));
+                ? w.history
+                      .slice(index + 1)
+                      .some((h) => h.kind === WorkEventKind.ExecutionQueued)
+                    ? "Follow-up queued"
+                    : "Follow-up saved"
+                : event.kind === WorkEventKind.InputProvided
+                  ? "Answer submitted"
+                  : event.kind === WorkEventKind.ContextAdded
+                    ? "Saved as context"
+                    : "";
+        messages.push(
+            message(
+                event.text,
+                fromAgent,
+                event.occurredAt,
+                note,
+                `message-${event.sequence}`,
+            ),
+        );
     }
     for (const result of results.values())
         messages.push(resultMessage(result, result.proposedAt));

@@ -53,7 +53,8 @@ public sealed class CodexWorkRunner
                         "Commit locally. The approved repository grant controls publication: " +
                         (work.Attempts[^1].Target.GitRepository?.RequestedBy is { } requester
                             ? $"Include the exact trailer 'Requested-by: {requester}' in every new commit. This identifies the authenticated requester; do not invent a Co-authored-by email. " : "") +
-                        $"push allowed={work.Attempts[^1].Target.GitRepository?.Grant?.AllowPush}; draft PR allowed={work.Attempts[^1].Target.GitRepository?.Grant?.AllowPullRequest}. " +
+                        $"push allowed={work.Attempts[^1].Target.GitRepository?.Grant?.PublishesChanges() == true}; " +
+                        $"draft PR allowed={work.Attempts[^1].Target.GitRepository?.Grant?.AllowsOperation(GitRepositoryOperationKind.PullRequest) == true}. " +
                         "Use goblin-github publish or goblin-github pull-request only when allowed. Goblin saves local checkpoints without publishing when push is not approved. " +
                         "Use goblin-github fetch to refresh origin branches before incorporating upstream changes locally. " +
                         "GitHub credentials are held by Goblin. Main and other branches cannot be published or merged through these operations. " :

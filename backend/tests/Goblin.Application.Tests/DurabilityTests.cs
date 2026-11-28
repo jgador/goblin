@@ -252,7 +252,11 @@ public sealed partial class DurabilityTests
             ExpectedVersion = work.Version,
             AgentId = 1
         });
-        work = await fixture.Apply(WorkCommands.Execute(NextId(), id, work.Version));
+        work = await fixture.Apply(new(NextId(), id, WorkAction.Execute)
+        {
+            ExpectedVersion = work.Version,
+            Delivery = new("develop", true, true)
+        });
         Assert.Empty(work.Work.Attempts);
         Assert.Empty(await settings.GitRepositoriesAsync());
         Assert.True(work.Work.GitRepositoryAuthorization!.EnableGitRepository);
@@ -312,7 +316,7 @@ public sealed partial class DurabilityTests
             ExpectedVersion = work.Version,
             Text = "owner/repo"
         });
-        Assert.True(work.Work.GitRepositoryAuthorization!.Target.GitRepository!.Grant!.AllowPush);
+        Assert.False(work.Work.GitRepositoryAuthorization!.Target.GitRepository!.Grant!.AllowPush);
         await settings.ObserveAsync(new("new-account", "43", "another-owner"), Goblin.Contracts.GitHubConnectionStatus.Connected);
         await Assert.ThrowsAsync<ApplicationFailure>(() => fixture.Authorize(work));
         Assert.Empty(await settings.GitRepositoriesAsync());
@@ -320,7 +324,7 @@ public sealed partial class DurabilityTests
     }
 
     [DatabaseFact]
-    public async Task EnabledGitRepositoryIntentStartsDirectlyAndSurvivesRestartAndDuplicateCommands()
+    public async Task EnabledGitRepositoryShowsLocalPreviewAndSurvivesRestartAndDuplicateCommands()
     {
         await using Fixture fixture = await Fixture.CreateAsync();
         await EnableHandoffGitRepository(fixture);
@@ -333,12 +337,15 @@ public sealed partial class DurabilityTests
         });
         WorkCommand start = WorkCommands.Execute(NextId(), id, work.Version);
         work = await fixture.Apply(start);
+        Assert.Empty(work.Work.Attempts);
+        Assert.Equal(GitRepositoryAuthorizationStatus.Pending, work.Work.GitRepositoryAuthorization!.Status);
+        Assert.Equal(work.Version, (await fixture.Apply(start)).Version);
+        work = await fixture.Authorize(work);
         Assert.Null(work.Work.Attention);
         Assert.Single(work.Work.Attempts);
         Assert.Equal(GitRepositoryAuthorizationStatus.Authorized, work.Work.GitRepositoryAuthorization!.Status);
         Assert.Equal("owner", work.Work.Attempts[0].Target.GitRepository!.GitAuthorName);
         Assert.Equal("42+owner@users.noreply.github.com", work.Work.Attempts[0].Target.GitRepository!.GitAuthorEmail);
-        Assert.Equal(work.Version, (await fixture.Apply(start)).Version);
         await fixture.RestartAsync();
         work = await fixture.Get(id);
         Assert.Equal("owner/repo", Assert.Single(work.Work.Attempts).Target.GitRepository!.GitRepository);
@@ -370,6 +377,9 @@ public sealed partial class DurabilityTests
         work = await fixture.Until(id, x => x.Work.Attention?.Reason == AttentionReason.InputRequired && !x.Work.Attempts[^1].CleanupPending);
         WorkCommand answer = WorkCommands.Answer(NextId(), id, work.Version, work.Work.Decisions[^1].Id, "Clone https://github.com/owner/repo");
         work = await fixture.Apply(answer);
+        Assert.Equal(AttentionReason.GitRepositoryRequired, work.Work.Attention!.Reason);
+        Assert.Single(work.Work.Attempts);
+        work = await fixture.Authorize(work);
         Assert.Null(work.Work.Attention);
         Assert.Equal(2, work.Work.Attempts.Length);
         Assert.Equal(1, work.Work.Attempts[0].TurnNumber);
@@ -385,7 +395,7 @@ public sealed partial class DurabilityTests
     }
 
     [DatabaseFact]
-    public async Task ChangedDeliveryAfterRetriedConversationRequiresNewApproval()
+    public async Task ProseAnswerAfterRetryKeepsLocalScopeAndResumesTheRun()
     {
         await using Fixture fixture = await Fixture.CreateAsync();
         await EnableHandoffGitRepository(fixture);
@@ -401,20 +411,12 @@ public sealed partial class DurabilityTests
         await fixture.Reconcile(id, second);
         work = await fixture.Until(id, x => x.Work.Attention?.Reason == AttentionReason.InputRequired && !x.Work.Attempts[^1].CleanupPending);
         work = await fixture.Apply(WorkCommands.Answer(NextId(), id, work.Version, work.Work.Decisions[^1].Id, "Push the changes"));
-        Assert.Equal(AttentionReason.GitRepositoryRequired, work.Work.Attention!.Reason);
+        Assert.Equal(WorkStatus.Queued, work.Work.Status);
         Assert.Equal(2, work.Work.Attempts.Length);
-        work = await fixture.Apply(new(NextId(), id, WorkAction.PrepareGitRepository)
-        {
-            ExpectedVersion = work.Version,
-            Text = "owner/repo"
-        });
-        Assert.False(work.Work.GitRepositoryAuthorization!.Retry);
-        Assert.True(work.Work.GitRepositoryAuthorization.Target.GitRepository!.Grant!.AllowPush);
-        work = await fixture.Authorize(work);
-        Assert.Equal(3, work.Work.Attempts.Length);
-        Assert.Equal(AttemptStatus.Failed, work.Work.Attempts[0].Status);
-        Assert.False(work.Work.Attempts[1].Target.GitRepository!.Grant!.AllowPush);
-        Assert.True(work.Work.Attempts[2].Target.GitRepository!.Grant!.AllowPush);
+        Assert.Equal(second, work.Work.Attempts[^1].Id);
+        Assert.Equal(2, work.Work.Attempts[^1].TurnNumber);
+        Assert.False(work.Work.Attempts[^1].Target.GitRepository!.Grant!.AllowPush);
+        Assert.False(work.Work.Attempts[^1].Target.GitRepository!.Grant!.AllowPullRequest);
     }
 
     [DatabaseFact]
@@ -905,7 +907,7 @@ public sealed partial class DurabilityTests
     {
         await using Fixture fixture = await Fixture.CreateAsync();
         await EnableHandoffGitRepository(fixture);
-        WorkView work = await fixture.StartGitRepositoryWork("owner/repo", "Publish repository");
+        WorkView work = await fixture.StartGitRepositoryWork("owner/repo", publish: true);
         long attempt = work.Work.Attempts[^1].Id;
         GitRepositoryBroker broker = fixture.Host.Services.GetRequiredService<GitRepositoryBroker>();
         WorkspaceCheckpointCoordinator checkpoints = fixture.Host.Services.GetRequiredService<WorkspaceCheckpointCoordinator>();
@@ -947,7 +949,11 @@ public sealed partial class DurabilityTests
             ExpectedVersion = work.Version,
             AgentId = 1
         });
-        await fixture.ExecuteAndAuthorize(WorkCommands.Execute(NextId(), id, work.Version));
+        await fixture.ExecuteAndAuthorize(new(NextId(), id, WorkAction.Execute)
+        {
+            ExpectedVersion = work.Version,
+            Delivery = new(Push: true)
+        });
         work = await fixture.Until(id, x => x.Work.Attempts[^1].Status == AttemptStatus.Starting);
         await fixture.SaveCheckpoint(work.Work);
         await fixture.Host.Services.GetRequiredService<GitRepositoryBroker>().PrepareAsync(work.Work, default);
@@ -1122,7 +1128,8 @@ public sealed partial class DurabilityTests
         await fixture.ExecuteAndAuthorize(new(NextId(), id, WorkAction.Execute)
         {
             ExpectedVersion = w.Version,
-            GitRepository = new("owner/repo", "Goblin", "goblin@example.test")
+            GitRepository = new("owner/repo", "Goblin", "goblin@example.test"),
+            Delivery = new(Push: true)
         });
         w = await fixture.Until(id, x => x.Work.Attempts[^1].Status == AttemptStatus.Starting);
         GitRepositoryBroker broker = fixture.Host.Services.GetRequiredService<GitRepositoryBroker>();
@@ -1186,7 +1193,7 @@ public sealed partial class DurabilityTests
     {
         await using Fixture fixture = await Fixture.CreateAsync();
         await EnableHandoffGitRepository(fixture);
-        WorkView work = await fixture.StartGitRepositoryWork("owner/repo", "Publish repository");
+        WorkView work = await fixture.StartGitRepositoryWork("owner/repo", publish: true);
         GitRepositoryBroker broker = fixture.Host.Services.GetRequiredService<GitRepositoryBroker>();
         await broker.PrepareAsync(work.Work, default);
         long attempt = work.Work.Attempts[^1].Id;
@@ -1215,7 +1222,7 @@ public sealed partial class DurabilityTests
     {
         await using Fixture fixture = await Fixture.CreateAsync();
         await EnableHandoffGitRepository(fixture);
-        WorkView work = await fixture.StartGitRepositoryWork("owner/repo", "Publish repository");
+        WorkView work = await fixture.StartGitRepositoryWork("owner/repo", publish: true);
         GitRepositoryBroker broker = fixture.Host.Services.GetRequiredService<GitRepositoryBroker>();
         await broker.PrepareAsync(work.Work, default);
         long attempt = work.Work.Attempts[^1].Id;
@@ -2040,13 +2047,10 @@ public sealed partial class DurabilityTests
             return await Until(id, x => x.Work.Attempts[^1].Status == AttemptStatus.Starting);
         }
 
-        public Task<WorkView> StartGitRepositoryWork(string gitRepository) =>
-            StartGitRepositoryWork(gitRepository, "Repository setup memory");
-
-        public async Task<WorkView> StartGitRepositoryWork(string gitRepository, string description)
+        public async Task<WorkView> StartGitRepositoryWork(string gitRepository, bool publish = false)
         {
             long id = NextId();
-            WorkView work = await Apply(WorkCommands.Create(NextId(), id, description));
+            WorkView work = await Apply(WorkCommands.Create(NextId(), id, "Repository setup memory"));
             work = await Apply(new(NextId(), id, WorkAction.Assign)
             {
                 ExpectedVersion = work.Version,
@@ -2055,7 +2059,8 @@ public sealed partial class DurabilityTests
             await ExecuteAndAuthorize(new(NextId(), id, WorkAction.Execute)
             {
                 ExpectedVersion = work.Version,
-                GitRepository = new(gitRepository, "Goblin", "agent@example.com")
+                GitRepository = new(gitRepository, "Goblin", "agent@example.com"),
+                Delivery = new(Push: publish)
             });
             return await Until(id, x => x.Work.Attempts[^1].Status == AttemptStatus.Starting);
         }

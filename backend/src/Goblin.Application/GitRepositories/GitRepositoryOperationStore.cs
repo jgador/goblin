@@ -14,6 +14,9 @@ using Wolverine.EntityFrameworkCore;
 
 namespace Goblin.Application.GitRepositories;
 
+public sealed record GitRepositoryEffect(long WorkId, long AttemptId, string Operation, GitRepositoryOperationState State,
+    string? Commit, string? Url);
+
 internal sealed class GitRepositoryOperationSnapshot
 {
     internal GitRepositoryOperationSnapshot() { }
@@ -37,6 +40,25 @@ public sealed class GitRepositoryOperationStore
     {
         _factory = factory;
         _outboxes = outboxes;
+    }
+
+    public async Task<GitRepositoryEffect[]> EffectsAsync(long[] workIds, CancellationToken token)
+    {
+        if (workIds.Length == 0) return [];
+        await using GoblinDbContext db = await _factory.CreateDbContextAsync(token);
+        var rows = await db.GitRepositoryOperations.AsNoTracking()
+            .Where(x => workIds.Contains(x.Attempt.WorkId) &&
+                (x.Kind == GitRepositoryOperationKind.Publish.WireValue() || x.Kind == GitRepositoryOperationKind.PullRequest.WireValue()))
+            .OrderBy(x => x.Id)
+            .Select(x => new { x.Attempt.WorkId, x.AttemptId, x.Kind, x.State, x.CommitSha, x.ResultUrl }).ToArrayAsync(token);
+        return [.. rows.Select(x =>
+        {
+            GitRepositoryOperationState state = ContractValue.Parse<GitRepositoryOperationState>(x.State);
+            string? url = state == GitRepositoryOperationState.Succeeded &&
+                Uri.TryCreate(x.ResultUrl, UriKind.Absolute, out Uri? parsed) && parsed.Scheme == "https" &&
+                parsed.Host == "github.com" && parsed.UserInfo.Length == 0 ? parsed.GetLeftPart(UriPartial.Path) : null;
+            return new GitRepositoryEffect(x.WorkId, x.AttemptId, x.Kind, state, x.CommitSha, url);
+        })];
     }
 
     internal async Task<long> ReserveIdAsync(CancellationToken token)

@@ -118,11 +118,11 @@ public sealed partial class WorkStore
         WorkCommand command, CancellationToken token, string? title = null)
     {
         WorkCommandPolicy.ValidateConversation(command);
-        return ApplyInTransactionAsync(db, outbox, command, null, title, token);
+        return ApplyInTransactionAsync(db, outbox, command, null, title, token, externalConversation: true);
     }
 
     private async Task<WorkView> ApplyInTransactionAsync(GoblinDbContext db, IDbContextOutbox outbox,
-        WorkCommand command, GitRepositoryProposal? proposal, string? title, CancellationToken token)
+        WorkCommand command, GitRepositoryProposal? proposal, string? title, CancellationToken token, bool externalConversation = false)
     {
         string fingerprint = WorkCommandPolicy.Fingerprint(command);
         Receipt? receipt = await db.WorkCommands.SingleOrDefaultAsync(x => x.Id == command.CommandId, token);
@@ -162,6 +162,9 @@ public sealed partial class WorkStore
                 if (!await db.Agents.AnyAsync(x => x.Id == agentId, token)) throw new ApplicationFailure("agent_not_found");
                 work.Assign(agentId, now);
                 break;
+            case WorkAction.FollowUp:
+                work.RequestChanges(command.AttemptId ?? 0, command.Text ?? "", now);
+                goto case WorkAction.Execute;
             case WorkAction.Execute:
             case WorkAction.Retry:
                 Persistence.Entities.Agent agent = await db.Agents.SingleOrDefaultAsync(x => x.Id == work.AgentId, token)
@@ -169,10 +172,11 @@ public sealed partial class WorkStore
                 Persistence.Entities.Connection connection = await db.Connections.SingleAsync(x => x.Id == agent.ConnectionId, token);
                 long attemptId = await IdentitySequence.NextAsync(db, IdentityKind.Attempt, token);
                 GitRepositoryChange? gitRepository = null; // Bound only by a verified proposal.
+                bool inheritExecutionTarget = command.Action is WorkAction.Retry or WorkAction.FollowUp;
                 string? model = command.ModelSelectionProvided ? command.Model :
-                    command.Model ?? (command.Action == WorkAction.Retry ? work.CurrentAttempt?.Target.RequestedModel : agent.Model);
+                    command.Model ?? (inheritExecutionTarget ? work.CurrentAttempt?.Target.RequestedModel : agent.Model);
                 string? effort = command.ModelSelectionProvided ? command.ReasoningEffort :
-                    command.ReasoningEffort ?? (command.Action == WorkAction.Retry && command.Model is null
+                    command.ReasoningEffort ?? (inheritExecutionTarget && command.Model is null
                         ? work.CurrentAttempt?.Target.RequestedEffort : null);
                 if (command.ModelSelectionProvided || command.Model is not null || command.ReasoningEffort is not null)
                     await ModelCatalogStore.ValidateSelectionAsync(db, connection, model, effort, token);
@@ -181,10 +185,11 @@ public sealed partial class WorkStore
                 if (proposal is not null)
                 {
                     await SaveProposalAsync(db, work, attemptId, target, proposal, command.Action == WorkAction.Retry, now, token);
-                    await AuthorizeEnabledProposalAsync(db, outbox, work, now, token);
+                    if (command.GitRepository is null && command.Delivery is null)
+                        await AuthorizeEnabledProposalAsync(db, outbox, work, externalConversation, now, token);
                     break;
                 }
-                if (command.Action == WorkAction.Execute && gitRepository is null)
+                if (command.Action is WorkAction.Execute or WorkAction.FollowUp)
                 {
                     string[] suggestions = await GitRepositorySuggestionsAsync(db, work.Snapshot(), null, token);
                     if (suggestions.Length > 0)
@@ -202,7 +207,6 @@ public sealed partial class WorkStore
                     ?? throw new ApplicationFailure("invalid_command");
                 await SaveProposalAsync(db, work, await IdentitySequence.NextAsync(db, IdentityKind.Attempt, token), previous,
                     proposal ?? throw new ApplicationFailure("repository_ambiguous"), work.CurrentAttempt?.Status == AttemptStatus.Failed && work.GitRepositoryAuthorization?.Retry == true, now, token);
-                await AuthorizeEnabledProposalAsync(db, outbox, work, now, token);
                 break;
             case WorkAction.AuthorizeGitRepository:
                 GitRepositoryAuthorization approval = work.GitRepositoryAuthorization
@@ -229,18 +233,13 @@ public sealed partial class WorkStore
                     if (referenced.Any(x => !x.Equals(existingGitRepository.GitRepository, StringComparison.OrdinalIgnoreCase)))
                         throw new ApplicationFailure("repository_requires_new_work");
                 }
-                GitRepositoryGrant? currentGrant = work.CurrentAttempt?.Target.GitRepository?.Grant;
-                GitDeliveryIntent requestedDelivery = GitRepositoryIntent.Delivery(work.Snapshot(), command.Text);
-                bool changedDelivery = currentGrant is not null && (currentGrant.AllowPush != requestedDelivery.Push ||
-                    currentGrant.AllowPullRequest != requestedDelivery.OpenPullRequest || currentGrant.BaseBranch != requestedDelivery.BaseBranch);
-                if (work.CurrentAttempt?.Target.GitRepository is null || changedDelivery)
+                if (work.CurrentAttempt?.Target.GitRepository is null)
                 {
                     string[] suggestions = await GitRepositorySuggestionsAsync(db, work.Snapshot(), command.Text, token);
-                    if (suggestions.Length == 0 && work.CurrentAttempt?.Target.GitRepository is { } currentGitRepository) suggestions = [currentGitRepository.GitRepository];
                     if (suggestions.Length > 0)
                     {
                         work.RequestGitRepositorySetupForAnswer(command.DecisionId ?? 0, command.Text ?? "", suggestions, now);
-                        await ContinueEnabledGitRepositoryAsync(db, outbox, work, command, now, token);
+                        await ContinueEnabledGitRepositoryAsync(db, outbox, work, command, externalConversation, now, token);
                         break;
                     }
                 }
@@ -256,13 +255,14 @@ public sealed partial class WorkStore
                 break;
             case WorkAction.AddContext:
                 work.AddContext(await IdentitySequence.NextAsync(db, IdentityKind.Event, token), command.Text ?? "", now);
-                await ContinueEnabledGitRepositoryAsync(db, outbox, work, command, now, token);
+                await ContinueEnabledGitRepositoryAsync(db, outbox, work, command, externalConversation, now, token);
                 break;
             case WorkAction.Reconcile:
                 ExecutionAttempt? uncertain = work.CurrentAttempt;
                 if (uncertain is null || (!uncertain.CleanupPending && uncertain.Status is not (AttemptStatus.Uncertain or AttemptStatus.CancellationRequested)))
                     throw new ApplicationFailure("reconciliation_not_required");
-                await outbox.PublishAsync(new ReconcileWork(work.Id, uncertain.Id));
+                work.RequestReconciliation(now);
+                await outbox.PublishAsync(new ReconcileWork(work.Id, uncertain.Id, uncertain.TurnNumber));
                 break;
         }
         await SaveAsync(db, outbox, row, work, now, token);

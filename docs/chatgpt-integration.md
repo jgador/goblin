@@ -128,6 +128,9 @@ All tools declare OAuth security and truthful MCP annotations. Read tools are re
 argument and sends it to the connected Codex account for title generation.
 `goblin_rename_work` edits the saved title with the same 90-character limit and command
 version check as the web editor.
+`goblin_follow_up_work` saves a follow-up and queues it or returns the Git scope for
+review. Show the pending scope before asking the user to approve it. Submit
+`goblin_authorize_work_repository` with the saved authorization ID after approval.
 ID reservation is a state change. Command tools that can start or cancel execution or
 authorize repository work declare their side effects. The command tools are idempotent
 because identical calls with the same command ID return one receipt. Goblin adds no

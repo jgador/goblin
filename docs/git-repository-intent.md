@@ -2,9 +2,8 @@
 
 Goblin supports GitHub repositories only, and Goblin owns and enforces repository
 authority. Users enable a repository in Settings or by explicit approval in a Work
-conversation. An authenticated request that names an enabled repository starts directly.
-Each attempt gets a fresh, immutable grant built from that standing permission and the
-user's delivery instructions. An agent cannot approve its own request or enable a
+conversation. An enabled repository permits checkout and local work. Each run gets a fresh,
+immutable grant recording its effective scope and authorization source. An agent cannot approve its own request or enable a
 repository. Failed Work still requires an explicit retry, and uncertain execution
 requires reconciliation.
 
@@ -26,28 +25,21 @@ and the email to `<account-id>+<login>@users.noreply.github.com`, so no private 
 scope is needed. The Work UI lets the user set the base branch, Git actions, and commit
 identity under **Branch, delivery, and commit identity**.
 
-The preview shows the repository, GitHub account, base branch, Work branch, Git author,
-and Git actions. For a repository that is not enabled, **Enable repository & authorize
-this Work** records both decisions. Enabled repositories use their saved permission
-directly. **Decline** saves the decision without enabling the repository or dispatching
-an attempt. A push or PR request fails with `repository_unavailable` when the connected
-GitHub account cannot push to the repository.
+The Run, Follow-up, and Retry controls show the effective repository, base branch,
+Work branch, and Git actions. The saved preview also shows the GitHub account and
+commit author. Choose **Review Git scope** to prepare the exact scope for approval. **Enable repository
+& run** records both repository enablement and the run grant. **Approve & run** confirms
+an enabled repository's preview. **Decline** saves the decision without dispatching.
+A push or PR proposal fails with `repository_unavailable` when the connected GitHub
+account cannot push.
 
-Examples of supported delivery wording:
-
-- `Create a branch in owner/repo` — local changes, without publication.
-- `Fix owner/repo and push the changes` — allow push to the assigned Work branch.
-- `Open a PR using base branch develop` — allow push and a draft PR.
-- `Use release/next as the base` — choose the requested base branch.
-- `Don't push or open a PR` — keep changes on the Work volume.
-
-Changes stay local unless the user explicitly asks for a push or draft PR. Mentions of
-push notifications and requests to explain publication do not grant publication. The
-parser recognizes explicit English phrases; use the **Git actions** control for other
-wording. Two different base branches, or a PR request that forbids pushing, require
-clarification. Later user messages override earlier delivery instructions. Runtime
-output is never approval evidence. A changed delivery scope on an existing attempt needs
-a new preview and attempt; retained compute must finish cleanup first.
+Choose a base branch and delivery using the structured Git settings. The default is
+**Keep changes local**. A local-only follow-up or retry reuses the repository, branches,
+commit author, and local-only permissions. Push and draft PR requests always show a
+saved preview and require explicit approval before dispatch. Draft PR permission also
+authorizes publishing the Work branch. Prompts, context, answers, and runtime output
+never change the scope. Clarify any intended Git actions in the Git settings. Once
+Goblin has created the workspace, use separate Work to change its repository or base.
 
 Adding context invalidates a pending approval. Approval names the exact saved request;
 the confirmation cannot substitute another repository or other actions. Goblin checks
@@ -58,8 +50,7 @@ separate Work for another repository.
 ## Application commands and persistence
 
 The [HTTP contracts](../backend/src/Goblin.Web/Http/Contracts/WorkContracts.cs) define
-command payloads. A structured repository selection overrides text extraction and still
-requires standing permission or an enablement preview. Approval accepts a saved ID, not
+command payloads. A structured repository selection overrides text extraction and opens a scope preview. Approval accepts a saved ID, not
 a replacement repository or delivery. Client inputs cannot supply a grant or the acting
 identity. Command IDs and expected versions protect against duplicate submissions and
 stale browser actions.
@@ -77,8 +68,8 @@ retained workspace.
 repository in their first request or a reply in the same thread. Slack uses the stored
 enabled-repository list without calling GitHub inside the transaction. The identity
 check, grant, message receipt, Work state, and dispatch intent commit together. Plain
-`yes`, runtime output, and ambiguous names do not authorize setup. Slack cannot enable a
-repository or retry failed Work. Claim and broker checks still enforce the account
+`yes`, runtime output, and ambiguous names do not authorize setup. Slack can start local-only work on an enabled repository. It cannot enable a
+repository, grant remote writes, or retry failed Work. Claim and broker checks still enforce the account
 generation, repository enablement, and actual GitHub access. Workers receive neither
 workspace management credentials nor database access.
 

@@ -53,8 +53,8 @@ const laneByStatus: Record<WorkStatus, (typeof lanes)[number]["id"]> = {
 const attentionLabels: Record<AttentionReason, string> = {
     InputRequired: "Input required",
     ResultReview: "Ready for review",
-    Failure: "Execution failed",
-    UncertainExecution: "Needs reconciliation",
+    Failure: "Run failed",
+    UncertainExecution: "Outcome unconfirmed",
     CleanupRequired: "Cleanup required",
     RepositoryRequired: "Repository access needed",
 };
@@ -63,7 +63,7 @@ const attentionActions: Record<AttentionReason, string> = {
     InputRequired: "Reply",
     ResultReview: "Review",
     Failure: "Recover",
-    UncertainExecution: "Reconcile",
+    UncertainExecution: "Check outcome",
     CleanupRequired: "Reconcile",
     RepositoryRequired: "Authorize",
 };

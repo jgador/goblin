@@ -5,7 +5,9 @@ import type {
     FailureKind,
     WorkEventKind,
     GitRepositoryAuthorizationStatus,
+    GitAuthorizationSource,
     WorkAction,
+    GitRepositoryOperationState,
 } from "../api/values.js";
 // Goblin-owned Work HTTP views. IDs remain decimal strings.
 // Property names follow the existing JSON contract, just as C# uses JsonPropertyName.
@@ -15,6 +17,7 @@ export type GitRepositoryGrant = {
     baseBranch: string;
     allowPush: boolean;
     allowPullRequest: boolean;
+    authorizationSource?: GitAuthorizationSource;
 };
 export type GitRepositoryChange = {
     repository: string;
@@ -44,6 +47,7 @@ export type Attempt = {
     status: AttemptStatus;
     agentId?: string;
     queuedAt?: string;
+    claimedAt?: string;
     startedAt?: string;
     finishedAt?: string;
     target: ExecutionTarget;
@@ -51,6 +55,7 @@ export type Attempt = {
     failure?: FailureKind;
     environmentReference?: string;
     cleanupPending?: boolean;
+    cleanupFailed?: boolean;
     turnNumber?: number;
     workspaceNumber?: number;
     checkpointId?: string;
@@ -74,6 +79,13 @@ export type Work = {
     workspace?: { repository: string };
     repositoryRequest?: WorkGitRepositoryRequest;
     repositoryAuthorization?: GitRepositoryAuthorization;
+    gitEffects?: {
+        attemptId: string;
+        operation: "publish" | "pull-request";
+        state: GitRepositoryOperationState;
+        commit?: string;
+        url?: string;
+    }[];
     attempts: Attempt[];
     history: {
         sequence: string;
@@ -153,7 +165,14 @@ export type SelectedWorkAction =
     | ({
           action: typeof WorkAction.PrepareGitRepository;
       } & RepositorySetupPayload)
-    | ({ action: typeof WorkAction.Retry } & ModelSelectionPayload)
+    | ({ action: typeof WorkAction.Retry } & Partial<RepositorySetupPayload> &
+          ModelSelectionPayload)
+    | ({
+          action: typeof WorkAction.FollowUp;
+          text: string;
+          attemptId: string;
+      } & Partial<RepositorySetupPayload> &
+          ModelSelectionPayload)
     | {
           action:
               | typeof WorkAction.AuthorizeGitRepository

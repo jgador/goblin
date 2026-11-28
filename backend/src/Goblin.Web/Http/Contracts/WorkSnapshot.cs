@@ -59,7 +59,13 @@ public sealed class WorkSnapshot
     [JsonPropertyName("repositoryAuthorization")]
     public GitRepositoryAuthorization? GitRepositoryAuthorization { get; init; }
 
-    public static WorkSnapshot From(Goblin.Core.Work.WorkSnapshot value) =>
+    [JsonPropertyName("gitEffects")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GitRepositoryEffect[]? GitEffects { get; init; }
+
+    public static WorkSnapshot From(Goblin.Core.Work.WorkSnapshot value) => WithGitEffects(value, null);
+
+    internal static WorkSnapshot WithGitEffects(Goblin.Core.Work.WorkSnapshot value, GitRepositoryEffect[]? effects) =>
         new()
         {
             SchemaVersion = value.SchemaVersion,
@@ -77,8 +83,39 @@ public sealed class WorkSnapshot
             Artifacts = Array.ConvertAll(value.Artifacts, WorkArtifact.From),
             Workspace = value.Workspace is null ? null : WorkWorkspace.From(value.Workspace),
             GitRepositoryRequest = value.GitRepositoryRequest is null ? null : WorkGitRepositoryRequest.From(value.GitRepositoryRequest),
-            GitRepositoryAuthorization = value.GitRepositoryAuthorization is null ? null : GitRepositoryAuthorization.From(value.GitRepositoryAuthorization)
+            GitRepositoryAuthorization = value.GitRepositoryAuthorization is null ? null : GitRepositoryAuthorization.From(value.GitRepositoryAuthorization),
+            GitEffects = effects
         };
+}
+
+public sealed class GitRepositoryEffect
+{
+    [JsonConstructor]
+    public GitRepositoryEffect() { }
+
+    [JsonPropertyName("attemptId")]
+    public long AttemptId { get; init; }
+
+    [JsonPropertyName("operation")]
+    public string Operation { get; init; } = null!;
+
+    [JsonPropertyName("state")]
+    public Goblin.Contracts.GitRepositoryOperationState State { get; init; }
+
+    [JsonPropertyName("commit")]
+    public string? Commit { get; init; }
+
+    [JsonPropertyName("url")]
+    public string? Url { get; init; }
+
+    public static GitRepositoryEffect From(Goblin.Application.GitRepositories.GitRepositoryEffect value) => new()
+    {
+        AttemptId = value.AttemptId,
+        Operation = value.Operation,
+        State = value.State,
+        Commit = value.Commit,
+        Url = value.Url
+    };
 }
 
 public sealed class AttemptSnapshot

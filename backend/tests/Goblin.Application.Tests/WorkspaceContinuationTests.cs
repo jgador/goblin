@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
+using Goblin.Contracts.Runtime;
 using Goblin.Core.Work;
 using Goblin.Execution;
 using Xunit;
@@ -12,6 +13,37 @@ namespace Goblin.Application.Tests;
 
 public sealed class WorkspaceContinuationTests
 {
+    [Fact]
+    public async Task RetainedRunDiagnosticsUseOnlySafeFieldsAndRejectLinkedFiles()
+    {
+        string? repository = Environment.CurrentDirectory;
+        while (repository is not null && !Directory.Exists(Path.Combine(repository, ".git")))
+            repository = Path.GetDirectoryName(repository);
+        Assert.NotNull(repository);
+        string root = Path.Combine(repository, ".artifacts", "workspace-diagnostics", Guid.NewGuid().ToString("N"));
+        string state = Path.Combine(root, ".goblin");
+        Directory.CreateDirectory(state);
+        try
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            string previous = SandboxWorker.ClaimPrefix(state, 1, 1) + ".diagnostics.json";
+            await ExecutionFiles.WriteAsync(previous, new WorkspaceRunDiagnostic(1, 1, now, ObservationKind.Failed,
+                FailureKind.ExecutionFailed, [new(WorkspaceRunStage.CreateDraftPullRequest, now)]));
+            string replacement = SandboxWorker.ClaimPrefix(state, 2, 1) + ".diagnostics.json";
+            await ExecutionFiles.WriteAsync(replacement, new WorkspaceRunDiagnostic(1, 2, now, ObservationKind.Result,
+                null, [new(WorkspaceRunStage.VerifyLocalCheckpoint, now)]));
+            File.CreateSymbolicLink(SandboxWorker.ClaimPrefix(state, 3, 1) + ".diagnostics.json", previous);
+            WorkspaceRunDiagnostic first = Assert.Single(WorkspaceRunDiagnostics.Read(root, 1, 1));
+            Assert.Equal(WorkspaceRunStage.CreateDraftPullRequest, Assert.Single(first.Phases).Stage);
+            Assert.Equal(2, Assert.Single(WorkspaceRunDiagnostics.Read(root, 2, 1)).Allocation);
+            Assert.Empty(WorkspaceRunDiagnostics.Read(root, 3, 1));
+            Assert.Throws<IOException>(() => WorkspaceFiles.Read(root, ".goblin/attempt-1-turn-1.diagnostics.json"));
+            Directory.Delete(state, true);
+            Assert.Empty(WorkspaceRunDiagnostics.Read(root, 1, 1));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Fact]
     public async Task FreshAttemptPreservesUnpublishedCommitsIndexDirtyAndIgnoredFiles()
     {

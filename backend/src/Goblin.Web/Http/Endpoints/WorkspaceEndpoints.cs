@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -6,6 +8,7 @@ using Goblin.Application.Work;
 using Goblin.Application.Workspaces;
 using Goblin.Contracts;
 using Goblin.Contracts.Runtime;
+using Goblin.Core.Work;
 using Goblin.Execution;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -30,6 +33,53 @@ internal sealed class WorkspaceEndpoints
             app.MapPost("/api/work/{id:long}/workspace/sessions/{session:long}/stop", StopAsync);
             app.MapGet("/api/work/{id:long}/workspace/sessions/{session:long}/files", FilesAsync);
             app.MapGet("/api/work/{id:long}/workspace/sessions/{session:long}/terminal", TerminalAsync);
+            app.MapPost("/api/work/{id:long}/runs/{run:long}/diagnostics", DiagnosticsAsync);
+        }
+    }
+
+    private static async Task<IResult> DiagnosticsAsync(long id, long run, WorkStore workStore, IdentityStore identities,
+        InspectionStore sessions, KubernetesApi api, CancellationToken token)
+    {
+        WorkSnapshot work = (await workStore.GetAsync(id, token)).Work;
+        if (!WorkWorkspace.RetainsVolume(work.Status) || work.Workspace is null)
+            return Results.NotFound();
+        AttemptSnapshot? attempt = work.Attempts.SingleOrDefault(x => x.Id == run && x.Target.GitRepository is not null);
+        if (attempt is null) return Results.NotFound();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        InspectionView[] known = await sessions.ListAsync(id, deadline.Token);
+        InspectionView? current = known.FirstOrDefault(x => x.State == InspectionState.Available);
+        long? opened = null;
+        try
+        {
+            if (current is null)
+            {
+                long sessionId = (await identities.ReserveAsync(new([IdentityKind.Inspection]), token)).Ids[0];
+                current = await sessions.OpenAsync(id, sessionId, work.Workspace.AttemptId, CancellationToken.None);
+                opened = sessionId;
+            }
+            while (current.State is InspectionState.Queued or InspectionState.Starting)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(500), deadline.Token);
+                current = (await sessions.ListAsync(id, deadline.Token)).Single(x => x.Id == current.Id);
+            }
+            await sessions.RequireAvailableAsync(id, current.Id, deadline.Token);
+            InspectionAllocation allocation = await sessions.GetAsync(current.Id, deadline.Token);
+            WorkspaceRunDiagnostic[] result = await InspectionFiles.ReadDiagnosticsAsync(api, allocation, run, attempt.TurnNumber, deadline.Token);
+            await sessions.RequireAvailableAsync(id, current.Id, deadline.Token);
+            return WorkResponse.Json(Array.ConvertAll(result, Api.RunDiagnostic.From));
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new ApplicationFailure("workspace_unavailable");
+        }
+        catch (IOException)
+        {
+            throw new ApplicationFailure("workspace_unavailable");
+        }
+        finally
+        {
+            if (opened is { } sessionId) await sessions.StopAsync(id, sessionId, CancellationToken.None);
         }
     }
 

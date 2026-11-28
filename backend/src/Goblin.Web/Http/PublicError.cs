@@ -57,7 +57,6 @@ public sealed class PublicError : Exception
             "repository_unavailable" => "Check the repository name and connected GitHub account, then review access again.",
             "repository_requires_new_work" => "This Work already has a repository. Use its full name to continue, or start separate Work for another repository.",
             "repository_ambiguous" => "More than one repository may match. Enter the full owner/repository name.",
-            "repository_intent_conflict" => "The Git actions conflict. Clarify whether to push or open a PR, and which base branch to use.",
             "repository_authorization_changed" => "Repository access changed. Review a new authorization request before continuing.",
             "repository_operation_unavailable" => "This repository operation is unavailable. Inspect Work and reconcile its execution.",
             "prompt_in_progress" => "A verification prompt is already running.",

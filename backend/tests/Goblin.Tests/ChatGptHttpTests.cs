@@ -190,6 +190,7 @@ public sealed class ChatGptHttpTests
             [WorkAction.Execute] = "goblin_execute_work",
             [WorkAction.Answer] = "goblin_answer_work_question",
             [WorkAction.RequestChanges] = "goblin_request_work_changes",
+            [WorkAction.FollowUp] = "goblin_follow_up_work",
             [WorkAction.Approve] = "goblin_approve_work_result",
             [WorkAction.Cancel] = "goblin_cancel_work",
             [WorkAction.Reconcile] = "goblin_reconcile_work",
@@ -208,7 +209,7 @@ public sealed class ChatGptHttpTests
             Assert.Equal(!writes, tool.ProtocolTool.Annotations?.ReadOnlyHint);
             bool destructive = tool.Name is "goblin_add_work_context" or "goblin_execute_work" or "goblin_answer_work_question"
                 or "goblin_cancel_work" or "goblin_reconcile_work" or "goblin_retry_work" or "goblin_prepare_work_repository"
-                or "goblin_authorize_work_repository" or "goblin_deny_work_repository";
+                or "goblin_authorize_work_repository" or "goblin_deny_work_repository" or "goblin_follow_up_work";
             Assert.Equal(destructive, tool.ProtocolTool.Annotations?.DestructiveHint);
             Assert.Equal(destructive && tool.Name != "goblin_deny_work_repository" ||
                 tool.Name is "goblin_list_available_repositories" or "goblin_create_work", tool.ProtocolTool.Annotations?.OpenWorldHint);

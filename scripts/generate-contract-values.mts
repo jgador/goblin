@@ -19,6 +19,7 @@ const sources: Record<string, string[]> = {
     ],
     "backend/src/Goblin.Core/Work/GitRepositoryAuthorization.cs": [
         "GitRepositoryAuthorizationStatus",
+        "GitAuthorizationSource",
     ],
     "backend/src/Goblin.Core/Work/WorkspaceSessionRules.cs": [
         "InspectionState",

@@ -51,6 +51,141 @@ test.describe("durable Work", () => {
         expect(saved.status).toBe("Ready");
         expect(saved.attempts).toEqual([]);
     }
+
+    test("local Git scope survives context, follow-up, retry and answer with zero GitHub writes", async ({
+        page,
+    }) => {
+        test.setTimeout(90_000);
+        await unlock(page);
+        expect(
+            (
+                await page.request.post("/fixture/repository", {
+                    headers: { Origin: "http://127.0.0.1:8798" },
+                    data: {},
+                })
+            ).ok(),
+        ).toBe(true);
+        await refreshWorkspace(page);
+        await create(page, "Inspect the sample checkout (Git scope fixture)");
+        const id = new URL(page.url()).searchParams.get("item");
+        const work = async () =>
+            (await (await page.request.get(`/api/work/${id}`)).json()).work;
+        const operations = async () =>
+            (
+                await page.request.get(`/fixture/repository/${id}/operations`)
+            ).json();
+        const composer = page.getByRole("textbox", { name: "Message Goblin…" });
+        const send = page.getByRole("button", { name: "Send message" });
+        const forbidden =
+            "Read the checked-out SHA. Do not edit, install, commit, push, open a PR, or merge.";
+        await composer.fill(forbidden);
+        await send.click();
+        await expect(
+            page.getByText("Saved as context", { exact: true }),
+        ).toBeVisible();
+        await page.getByText("Add repository", { exact: true }).click();
+        await page.getByLabel("Repository", { exact: true }).fill("owner/repo");
+        await page.getByRole("button", { name: "Review Git scope" }).click();
+        const scope = page.getByRole("region", {
+            name: "GitHub authorization",
+        });
+        await expect(scope).toContainText("owner/repo");
+        await expect(scope).toContainText("main");
+        await expect(scope).toContainText(`goblin/work-${id}`);
+        await expect(scope).toContainText(
+            "Keep changes in this Work without pushing.",
+        );
+        expect((await work()).attempts).toHaveLength(0);
+        await scope
+            .getByRole("button", { name: "Approve & run", exact: true })
+            .click();
+        const review = page.getByRole("button", { name: "Approve & complete" });
+        await expect(review).toBeVisible({ timeout: 15_000 });
+        await expect(
+            page.locator(".work-composer .repository-scope"),
+        ).toContainText("Keep changes local");
+        await composer.fill(
+            forbidden + " Include the short SHA in the answer.",
+        );
+        await send.focus();
+        await page.keyboard.press("Enter");
+        await expect(
+            page.getByRole("heading", { name: "Run 2 failed" }),
+        ).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByText("Run 1 · Empty checkpoint")).toBeVisible();
+        await expect(
+            page.getByText("Run 2 · No checkpoint saved"),
+        ).toBeVisible();
+        const retry = page.getByRole("region", { name: "Current status" });
+        await expect(retry).toContainText("Keep changes local");
+        await retry.getByRole("button", { name: "Retry", exact: true }).click();
+        await expect(
+            page.getByRole("heading", { name: "Needs your input" }),
+        ).toBeVisible({ timeout: 15_000 });
+        await composer.fill(forbidden);
+        await send.click();
+        await expect(review).toBeVisible({ timeout: 15_000 });
+        const local = await work();
+        expect(local.attempts).toHaveLength(3);
+        expect(local.attempts.at(-1).turnNumber).toBe(2);
+        expect(
+            local.attempts.map(
+                (attempt: { target: { repository: { grant: unknown } } }) =>
+                    attempt.target.repository.grant,
+            ),
+        ).toMatchObject(
+            ["ExplicitApproval", "PreviousRun", "PreviousRun"].map(
+                (authorizationSource) => ({
+                    authorizationSource,
+                    baseBranch: "main",
+                    branch: `goblin/work-${id}`,
+                    allowPush: false,
+                    allowPullRequest: false,
+                }),
+            ),
+        );
+        expect(await operations()).toEqual(
+            Array(4).fill("inspect-local-bundle"),
+        );
+        expect(local.gitEffects).toEqual([]);
+
+        await composer.fill("Prepare a draft after I approve Git scope.");
+        await page.getByText("Change Git scope", { exact: true }).click();
+        await page
+            .getByText("Branch, delivery, and commit identity", { exact: true })
+            .click();
+        await page.getByLabel("Git actions").selectOption("pr");
+        await page.getByRole("button", { name: "Review Git scope" }).click();
+        await expect(scope).toContainText("Push changes to the work branch.");
+        await expect(scope).toContainText("Open a draft pull request.");
+        expect((await work()).attempts).toHaveLength(3);
+        expect(await operations()).toEqual(
+            Array(4).fill("inspect-local-bundle"),
+        );
+        await scope
+            .getByRole("button", { name: "Approve & run", exact: true })
+            .click();
+        await expect(review).toBeVisible({ timeout: 15_000 });
+        expect(await operations()).toEqual([
+            ...Array(5).fill("inspect-local-bundle"),
+            "publish",
+            "inspect-local-bundle",
+            "pull-request",
+        ]);
+        await page.getByRole("button", { name: "Activity timeline" }).click();
+        for (const heading of [
+            "Run 1 · First run · Succeeded",
+            "Run 2 · Follow-up · Failed",
+            "Run 3 · Retry · Succeeded",
+            "Run 4 · Follow-up · Succeeded",
+        ])
+            await expect(
+                page
+                    .getByText(heading, { exact: true })
+                    .filter({ visible: true }),
+            ).toBeVisible();
+    });
+
     for (const fromConversation of [false, true]) {
         test(`enabled repository defaults continue the same Work ${fromConversation ? "after a conversation" : "from its description"}`, async ({
             page,
@@ -82,7 +217,7 @@ test.describe("durable Work", () => {
                           Date.now(),
             );
             await page
-                .getByRole("button", { name: "Start work", exact: true })
+                .getByRole("button", { name: "Run", exact: true })
                 .click();
             if (fromConversation)
                 await expect(
@@ -90,6 +225,13 @@ test.describe("durable Work", () => {
                         name: "Repository access needed",
                     }),
                 ).toBeVisible();
+            else
+                await expect(
+                    page.getByRole("region", { name: "GitHub authorization" }),
+                ).toBeVisible();
+            await expect(
+                page.getByRole("button", { name: "Resend command" }),
+            ).toHaveCount(0);
             const id = new URL(page.url()).searchParams.get("item");
             await expect
                 .poll(
@@ -100,11 +242,11 @@ test.describe("durable Work", () => {
                             ).json()
                         ).work.attempts.length,
                 )
-                .toBe(1);
+                .toBe(fromConversation ? 1 : 0);
             const before = (
                 await (await page.request.get(`/api/work/${id}`)).json()
             ).work;
-            expect(before.attempts).toHaveLength(1);
+            expect(before.attempts).toHaveLength(fromConversation ? 1 : 0);
             await page.reload();
             if (fromConversation) {
                 await expect(
@@ -117,17 +259,20 @@ test.describe("durable Work", () => {
                     .fill("owner/repo");
                 await page
                     .getByRole("button", {
-                        name: "Use repository",
+                        name: "Review Git scope",
                         exact: true,
                     })
                     .click();
             }
-            await expect(
-                page.getByRole("button", {
-                    name: "Authorize this Work",
-                    exact: true,
-                }),
-            ).toHaveCount(0);
+            const scope = page.getByRole("region", {
+                name: "GitHub authorization",
+            });
+            await expect(scope).toContainText(
+                "Keep changes in this Work without pushing",
+            );
+            await scope
+                .getByRole("button", { name: "Approve & run", exact: true })
+                .click();
             await expect
                 .poll(
                     async () =>
@@ -228,7 +373,7 @@ test.describe("durable Work", () => {
             page.getByRole("button", { name: "Assign agent", exact: true }),
         ).toHaveCount(0);
         await expect(
-            page.getByRole("button", { name: "Start work", exact: true }),
+            page.getByRole("button", { name: "Run", exact: true }),
         ).toBeVisible();
         await expect(page.locator(".model-picker-trigger")).toHaveAttribute(
             "aria-label",
@@ -238,9 +383,7 @@ test.describe("durable Work", () => {
             path: test.info().outputPath("model-picker.png"),
             fullPage: true,
         });
-        await page
-            .getByRole("button", { name: "Start work", exact: true })
-            .click();
+        await page.getByRole("button", { name: "Run", exact: true }).click();
         const id = new URL(page.url()).searchParams.get("item");
         await expect
             .poll(
@@ -257,11 +400,16 @@ test.describe("durable Work", () => {
         await page.locator("#work-reference > summary").click();
         await page
             .locator("#work-reference .output-row summary")
-            .filter({ hasText: "codex" })
+            .filter({ hasText: "Succeeded" })
+            .first()
+            .click();
+        await page
+            .getByText("Technical details", { exact: true })
+            .filter({ visible: true })
             .first()
             .click();
         await expect(
-            page.locator(".execution-properties").first(),
+            page.locator(".execution-properties:visible").first(),
         ).toContainText("gpt-test-9");
         await expect(
             page.locator(".execution-properties").first(),
@@ -269,6 +417,27 @@ test.describe("durable Work", () => {
         await expect(
             page.locator(".work-composer .model-picker-trigger"),
         ).toHaveCount(0);
+        await page
+            .getByRole("textbox", { name: "Message Goblin…" })
+            .fill("Add the validation steps.");
+        await page.getByRole("button", { name: "Send message" }).click();
+        await expect
+            .poll(async () => {
+                const saved = (
+                    await (await page.request.get(`/api/work/${id}`)).json()
+                ).work;
+                return {
+                    count: saved.attempts.length,
+                    target: saved.attempts.at(-1)?.target,
+                };
+            })
+            .toMatchObject({
+                count: 2,
+                target: {
+                    requestedModel: "gpt-test-9",
+                    requestedEffort: "high",
+                },
+            });
     });
     test("tracked conversation belongs to Goblin and selects its model before starting", async ({
         page,
@@ -309,9 +478,7 @@ test.describe("durable Work", () => {
         await expect(
             page.getByRole("button", { name: "Assign agent", exact: true }),
         ).toHaveCount(0);
-        await page
-            .getByRole("button", { name: "Start work", exact: true })
-            .click();
+        await page.getByRole("button", { name: "Run", exact: true }).click();
         const id = new URL(page.url()).searchParams.get("item");
         await expect
             .poll(
@@ -345,6 +512,7 @@ test.describe("durable Work", () => {
         }) => {
             await unlock(page);
             await create(page, description);
+            const workId = new URL(page.url()).searchParams.get("item");
             await page
                 .getByRole("button", { name: "Rename work", exact: true })
                 .click();
@@ -366,7 +534,9 @@ test.describe("durable Work", () => {
                 .getByRole("button", { name: "Back to inbox", exact: true })
                 .click();
             await expect(
-                page.getByRole("button", { name: title, exact: true }),
+                page
+                    .getByRole("button", { name: title, exact: true })
+                    .and(page.locator(`[data-id="${workId}"]`)),
             ).toBeVisible();
         });
     }
@@ -379,28 +549,20 @@ test.describe("durable Work", () => {
         await unlock(page);
         const description = "A decision for the release " + Date.now();
         await create(page, description);
-        await page
-            .getByRole("button", { name: "Start work", exact: true })
-            .click();
+        await page.getByRole("button", { name: "Run", exact: true }).click();
         await expect(
             page.getByRole("heading", { name: "Needs your input" }),
         ).toBeVisible({ timeout: 15000 });
         await page.getByRole("textbox").fill("Prioritize a small release.");
-        await page.getByRole("button", { name: "Send answer" }).click();
-        // The fixture releases compute after asking for input. Answering saves
-        // context; the owner explicitly starts the next attempt.
+        await page.getByRole("button", { name: "Send message" }).click();
         await page
-            .getByRole("button", { name: "Start work", exact: true })
+            .getByRole("button", { name: "Run follow-up", exact: true })
             .click();
         await expect(
             page.getByRole("button", { name: "Approve & complete" }),
         ).toBeVisible({ timeout: 15000 });
-        await page.getByRole("button", { name: "Request changes" }).click();
         await page.getByRole("textbox").fill("Include validation steps.");
-        await page.getByRole("button", { name: "Send change request" }).click();
-        await page
-            .getByRole("button", { name: "Start work", exact: true })
-            .click();
+        await page.getByRole("button", { name: "Send message" }).click();
         await page
             .getByRole("button", { name: "Approve & complete" })
             .click({ timeout: 15000 });
@@ -431,11 +593,16 @@ test.describe("durable Work", () => {
         await page.locator("#work-reference > summary").click();
         await page
             .locator("#work-reference .output-row summary")
-            .filter({ hasText: "codex" })
+            .filter({ hasText: "Succeeded" })
+            .first()
+            .click();
+        await page
+            .getByText("Technical details", { exact: true })
+            .filter({ visible: true })
             .first()
             .click();
         await expect(
-            page.locator(".execution-properties").first(),
+            page.locator(".execution-properties:visible").first(),
         ).toContainText("fixture-model");
         const context = await browser.newContext({ timezoneId: "Asia/Manila" });
         const other = await context.newPage();
@@ -455,11 +622,9 @@ test.describe("durable Work", () => {
     }) => {
         await unlock(page);
         await create(page, "Test failure " + Date.now());
-        await page
-            .getByRole("button", { name: "Start work", exact: true })
-            .click();
+        await page.getByRole("button", { name: "Run", exact: true }).click();
         await expect(
-            page.getByRole("heading", { name: "Recover work", exact: true }),
+            page.getByRole("heading", { name: "Run 1 failed", exact: true }),
         ).toBeVisible({ timeout: 15000 });
         const before = (
             await (await page.request.get("/api/work")).json()
@@ -468,7 +633,7 @@ test.describe("durable Work", () => {
         );
         await page.reload();
         await expect(
-            page.getByRole("button", { name: "Retry work", exact: true }),
+            page.getByRole("button", { name: "Retry", exact: true }),
         ).toBeVisible();
         const after = await (
             await page.request.get("/api/work/" + before.work.id)

@@ -45,15 +45,6 @@ export function readRepositorySetup(
     if (gitAuthorEmail && email.validity.typeMismatch)
         errors["git-email"] = "Enter a valid email for the agent’s commits.";
     if (Object.keys(errors).length) return { errors };
-    const explicitDelivery =
-        policy === "local" || policy === "push" || policy === "pr";
-    if (!explicitDelivery && baseBranch)
-        return {
-            errors: {
-                "github-repository":
-                    "Choose Git actions when specifying a base branch.",
-            },
-        };
     return {
         payload: {
             repository: {
@@ -61,15 +52,11 @@ export function readRepositorySetup(
                 ...(gitAuthorName ? { gitAuthorName } : {}),
                 ...(gitAuthorEmail ? { gitAuthorEmail } : {}),
             },
-            ...(explicitDelivery
-                ? {
-                      delivery: {
-                          baseBranch,
-                          push: policy === "push" || policy === "pr",
-                          openPullRequest: policy === "pr",
-                      },
-                  }
-                : {}),
+            delivery: {
+                baseBranch,
+                push: policy === "push" || policy === "pr",
+                openPullRequest: policy === "pr",
+            },
         },
     };
 }

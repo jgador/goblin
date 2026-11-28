@@ -125,7 +125,8 @@ internal static class WebServices
         IExecutionHost executionHost = new LocalTextHost(new(
             Path.Combine(workspace.DataDirectory, "executions"), workspace.CodexHome, runtimeOptions.Command,
             typeof(GoblinApplication).Assembly.Location));
-        builder.Services.AddSingleton<IGitRepositoryRemote, GitHubRepositoryRemote>();
+        builder.Services.AddSingleton<IGitRepositoryRemote>(services => options.GitRepositoryRemote ??
+            new GitHubRepositoryRemote(services.GetRequiredService<GitHubConnection>()));
         builder.Services.AddSingleton<IGitRepositoryCatalog>(services => services.GetRequiredService<GitHubConnection>());
         builder.Services.AddSingleton(new GitRepositoryBrokerOptions(Path.Combine(workspace.DataDirectory, "repositories")));
         builder.Services.AddSingleton<GitRepositoryBroker>();

@@ -12,6 +12,7 @@ type WorkFixture = {
     status: string;
     checkpointId?: string;
     attention?: { reason: string; failure?: string };
+    workspace?: { repository: string };
 };
 const welcomeResult =
     "The welcome page is ready for review. The introduction is shorter, the primary action is clear, and the mobile layout keeps the important content in view.";
@@ -65,7 +66,10 @@ async function workspace(
                                 repository: "owner/project",
                                 grant: {
                                     branch: `goblin/work-${work.id}`,
+                                    baseBranch: "main",
                                     login: "owner",
+                                    allowPush: false,
+                                    allowPullRequest: false,
                                 },
                             },
                         },
@@ -242,7 +246,7 @@ test("Changes previews the patch before opening the side-by-side diff", async ({
         decision.getByRole("button", { name: "Approve & complete" }),
     ).toBeVisible();
     await expect(
-        decision.getByRole("button", { name: "Request changes" }),
+        page.getByRole("button", { name: "Send message" }),
     ).toBeVisible();
     await expect(previewEntry).toHaveAccessibleDescription(
         /owner\/project.*goblin\/work-1.*3 files changed.*2 added, 2 removed/,
@@ -568,6 +572,25 @@ test.describe("touch review", () => {
         await page.screenshot({
             path: test.info().outputPath("changes-preview-narrow.png"),
         });
+        const decision = page.getByRole("region", { name: "Review result" });
+        const approve = decision.getByRole("button", {
+            name: "Approve & complete",
+        });
+        const scope = decision.getByText("Change Git scope", { exact: true });
+        for (const action of [approve, scope]) {
+            await expect(action).toBeInViewport();
+            const bounds = (await action.boundingBox())!;
+            expect(bounds.height).toBeGreaterThanOrEqual(44);
+            expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+        }
+        await scope.tap();
+        await expect(
+            decision.getByLabel("Repository", { exact: true }),
+        ).toBeVisible();
+        await scope.tap();
+        await expect(
+            decision.getByLabel("Repository", { exact: true }),
+        ).toBeHidden();
         await entry.tap();
         const review = page.getByRole("region", {
             name: "Changes",
@@ -618,7 +641,7 @@ test.describe("touch review", () => {
     });
 });
 
-test("review feedback uses the Work composer without consuming the context draft", async ({
+test("the same accessible Work composer sends a follow-up and saves context", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 1600, height: 900 });
@@ -693,7 +716,7 @@ test("review feedback uses the Work composer without consuming the context draft
         history.push({
             sequence: String(history.length + 1),
             kind:
-                command.action === "RequestChanges"
+                command.action === "FollowUp"
                     ? "ChangesRequested"
                     : "ContextAdded",
             text: command.text,
@@ -713,57 +736,39 @@ test("review feedback uses the Work composer without consuming the context draft
     const thread = page.getByRole("region", {
         name: "Conversation about this Work",
     });
-    const normal = page.getByPlaceholder("Add context to this work…");
-    const feedback = page.getByPlaceholder(
-        "What would you like Goblin to change?",
-    );
-    const ask = page.getByRole("button", {
-        name: "Request changes",
-        exact: true,
-    });
-    await normal.fill("Keep the introduction short.");
-    await ask.click();
-    await expect(feedback).toBeFocused();
-    await expect(feedback).toHaveValue("");
-    await feedback.fill("Add a keyboard navigation example.");
+    const composer = page.getByPlaceholder("Message Goblin…");
+    const send = page.getByRole("button", { name: "Send message" });
+    await page.getByText("Execution details", { exact: true }).click();
+    const clarify = page.getByRole("button", { name: "Clarify request" });
+    await clarify.click();
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue("");
+    await expect(send).toBeDisabled();
+    await composer.fill("Add a keyboard navigation example.");
+    await clarify.click();
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue("Add a keyboard navigation example.");
+    expect(commands).toHaveLength(0);
+    await expect(send).toHaveAttribute("title", "Send");
     const preview = page.getByRole("region", { name: "Changes", exact: true });
     await expect(preview.getByRole("status")).toHaveText(
         "No changes have been saved for review.",
     );
     await expect(preview.getByRole("button")).toHaveCount(0);
-    await expect(thread).toBeVisible();
-    await expect(feedback).toHaveValue("Add a keyboard navigation example.");
-    await feedback.click();
-    await expect(preview).toBeVisible();
-    await expect(feedback).toBeFocused();
-    await page.getByRole("button", { name: "Cancel change request" }).click();
-    await expect(ask).toBeFocused();
-    await expect(normal).toHaveValue("Keep the introduction short.");
-    await ask.click();
-    await expect(feedback).toHaveValue("Add a keyboard navigation example.");
-    await page.getByRole("button", { name: "Send change request" }).click();
-    await expect(thread).toContainText("Requested changes");
+    await send.focus();
+    await page.keyboard.press("Enter");
+    await expect(thread).toContainText("Follow-up saved");
     await expect(thread).toContainText("Add a keyboard navigation example.");
-    await expect(ask).toHaveCount(0);
+    await expect(composer).toHaveValue("");
     const scope = page.getByRole("region", { name: "Current status" });
-    await expect(
-        scope.getByText("owner/project", { exact: true }),
-    ).toBeVisible();
-    await expect(scope.getByText("main", { exact: true })).toBeVisible();
-    await expect(
-        scope.getByRole("definition").filter({ hasText: "Keep changes local" }),
-    ).toBeVisible();
-    await scope.getByText("Repository settings", { exact: true }).click();
-    const repo = scope.getByLabel("Repository", { exact: true });
-    await expect(repo).toHaveValue("owner/project");
-    await expect(repo).not.toBeEditable();
-    await expect(normal).toHaveValue("Keep the introduction short.");
-    await page.getByRole("button", { name: "Save context" }).click();
-    await expect(thread).toContainText("Keep the introduction short.");
-    await expect(normal).toHaveValue("");
+    await expect(scope).toContainText("Keep changes local");
+    await expect(scope).toContainText("goblin/work-1");
+    await composer.fill("Keep the introduction short.");
+    await send.click();
+    await expect(thread).toContainText("Saved as context");
     expect(commands).toMatchObject([
         {
-            action: "RequestChanges",
+            action: "FollowUp",
             attemptId: "1",
             expectedVersion: "1",
             text: "Add a keyboard navigation example.",
@@ -779,7 +784,15 @@ test("review feedback uses the Work composer without consuming the context draft
 test("approval from the review area submits the displayed result's attempt", async ({
     page,
 }) => {
-    await workspace(page);
+    await workspace(page, true, [
+        {
+            id: "4",
+            description: "Polish the welcome page in the repository",
+            status: "NeedsAttention",
+            attention: { reason: "ResultReview" },
+            workspace: { repository: "owner/project" },
+        },
+    ]);
     const commands: unknown[] = [];
     await page.route("**/api/identities", (route) =>
         route.fulfill({ json: { ids: ["90"] } }),
@@ -788,12 +801,13 @@ test("approval from the review area submits the displayed result's attempt", asy
         commands.push(route.request().postDataJSON());
         return route.fulfill({ json: {} });
     });
-    await page.goto("/work?item=1");
+    await page.goto("/work?item=4");
     const review = page.getByRole("region", { name: "Review result" });
-    await expect(review).toContainText(
-        "Approving the result completes this Work.",
+    const approve = review.getByRole("button", { name: "Approve & complete" });
+    await expect(approve).toHaveAccessibleDescription(
+        "Completing this Work deletes its local workspace files.",
     );
-    await review.getByRole("button", { name: "Approve & complete" }).click();
+    await approve.press("Enter");
     await expect
         .poll(() => commands)
         .toEqual([
@@ -801,7 +815,7 @@ test("approval from the review area submits the displayed result's attempt", asy
                 action: "Approve",
                 attemptId: "1",
                 commandId: "90",
-                workId: "1",
+                workId: "4",
                 expectedVersion: "1",
             },
         ]);
@@ -877,7 +891,7 @@ for (const width of [1440, 390]) {
             page.getByText("Add repository", { exact: true }),
         ).toBeVisible();
         await expect(
-            page.getByRole("button", { name: "Start work", exact: true }),
+            page.getByRole("button", { name: "Run", exact: true }),
         ).toBeVisible();
         expect(commands).toEqual([
             {
@@ -1204,7 +1218,7 @@ test("the Work conversation keeps the description, review and supporting records
     ).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(conversation).toBeVisible();
-    const draft = page.getByPlaceholder("Add context to this work…");
+    const draft = page.getByPlaceholder("Message Goblin…");
     await draft.fill("Keep the review draft");
     await page.getByRole("button", { name: "Outputs", exact: true }).click();
     await expect(page.locator("#work-outputs")).toHaveAttribute("open", "");
@@ -1581,9 +1595,7 @@ test("the recovery card distinguishes a historical connection failure from Codex
     );
     await page.goto("/work?item=4");
     const recovery = page.getByRole("region", { name: "Current status" });
-    await expect(
-        recovery.getByText("Last attempt", { exact: true }),
-    ).toBeVisible();
+    await expect(recovery.getByText("Failure", { exact: true })).toBeVisible();
     await expect(
         recovery
             .getByRole("definition")
@@ -1597,7 +1609,7 @@ test("the recovery card distinguishes a historical connection failure from Codex
     await expect(
         recovery.getByText("Connected", { exact: true }),
     ).toBeVisible();
-    const retry = recovery.getByRole("button", { name: "Retry work" });
+    const retry = recovery.getByRole("button", { name: "Retry" });
     await expect(retry).toBeEnabled();
     const activity = recovery.getByRole("button", { name: "View activity" });
     await activity.click();
@@ -1647,9 +1659,7 @@ test("workspace volume exhaustion explains the limit before retry", async ({
     await expect(
         recovery.getByText(/raise the workspace limit before retrying/),
     ).toBeVisible();
-    await expect(
-        recovery.getByRole("button", { name: "Retry work" }),
-    ).toBeEnabled();
+    await expect(recovery.getByRole("button", { name: "Retry" })).toBeEnabled();
 });
 
 test("the workspace menu supports mouse and keyboard and returns to the same inbox", async ({
@@ -2032,9 +2042,7 @@ for (const width of [1024, 390, 320]) {
                 () => document.documentElement.scrollWidth <= innerWidth,
             ),
         ).toBe(true);
-        await expect(
-            page.getByPlaceholder("Add context to this work…"),
-        ).toBeInViewport();
+        await expect(page.getByPlaceholder("Message Goblin…")).toBeInViewport();
         expect(
             await page.locator(".workspace-header").evaluate((header) => {
                 const bounds = header.getBoundingClientRect();
@@ -2131,7 +2139,7 @@ test("completed work keeps outputs, sharing, and agent inspection available with
         page.getByRole("region", { name: "Decisions", exact: true }),
     ).toHaveCount(0);
     await expect(
-        page.getByRole("button", { name: "Start work", exact: true }),
+        page.getByRole("button", { name: "Run", exact: true }),
     ).toHaveCount(0);
     await page.keyboard.press("Control+k");
     await expect(
@@ -2167,7 +2175,7 @@ test("completed work keeps outputs, sharing, and agent inspection available with
     await page.locator("#work-reference > summary").click();
     await expect(
         page
-            .getByRole("region", { name: "Executions", exact: true })
+            .getByRole("region", { name: "Runs", exact: true })
             .locator(".output-row"),
     ).toHaveCount(1);
     await page.getByRole("button", { name: "Agent", exact: true }).click();
@@ -2189,9 +2197,11 @@ test("completed work keeps outputs, sharing, and agent inspection available with
         page.getByRole("button", { name: "Share", exact: true }),
     ).toBeVisible();
     await expect(page.locator(".work-composer")).toBeInViewport();
-    await expect(page.getByRole("button", { name: "Add note" })).toBeDisabled();
     await expect(
-        page.getByText("Saving a note keeps this Work closed."),
+        page.getByRole("button", { name: "Send message" }),
+    ).toBeDisabled();
+    await expect(
+        page.getByText("This message will be saved as a note."),
     ).toBeVisible();
     expect(
         await page.evaluate(
@@ -2279,17 +2289,20 @@ test("a result stays prominent among newer artifacts and older executions remain
     await expect(
         page.getByRole("region", { name: "Current status" }),
     ).toHaveCount(0);
-    const draft = page.getByPlaceholder("Write a note…");
+    const draft = page.getByPlaceholder("Message Goblin…");
     await draft.fill("Keep the planting note");
     await page
         .getByRole("button", { name: "Activity timeline", exact: true })
         .click();
-    await page.locator("#event-1 > summary").click();
-    await page.getByRole("button", { name: "Attempt 1", exact: true }).click();
+    await page.locator("#activity-run-1 > summary").click();
+    await page
+        .locator("#activity-run-1")
+        .getByRole("button", { name: "Open run details", exact: true })
+        .click();
     await expect(
         page.getByRole("dialog", { name: "Activity timeline" }),
     ).toBeHidden();
-    await expect(page.locator("#all-executions")).toHaveAttribute("open", "");
+    await expect(page.locator("#all-runs")).toHaveAttribute("open", "");
     await expect(page.locator("#execution-1")).toHaveAttribute("open", "");
     await expect(page.locator("#execution-1 > summary")).toBeFocused();
     await refreshWorkspace(page);
@@ -2304,7 +2317,7 @@ test("New chat has its own draft and leaves Work context scoped", async ({
     const commands = await workspace(page);
     await page.goto("/work?item=1");
     await page
-        .getByPlaceholder("Add context to this work…")
+        .getByPlaceholder("Message Goblin…")
         .fill("Check the introduction again");
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await expect(
@@ -2316,9 +2329,9 @@ test("New chat has its own draft and leaves Work context scoped", async ({
     await expect(page.getByPlaceholder("Write a message")).toHaveValue("");
     await page.getByPlaceholder("Write a message").fill("An unrelated idea");
     await selectWorkFromSearch(page, "Polish the welcome page");
-    await expect(
-        page.getByPlaceholder("Add context to this work…"),
-    ).toHaveValue("Check the introduction again");
+    await expect(page.getByPlaceholder("Message Goblin…")).toHaveValue(
+        "Check the introduction again",
+    );
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await expect(page.getByPlaceholder("Write a message")).toHaveValue(
         "An unrelated idea",
@@ -2353,7 +2366,7 @@ test("a delayed conversation reservation and resend stay bound to the submitted 
             : route.fulfill({ json: {} });
     });
     await page.goto("/work?item=1");
-    const workDraft = page.getByPlaceholder("Add context to this work…");
+    const workDraft = page.getByPlaceholder("Message Goblin…");
     await workDraft.fill("Keep the Work draft");
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     const conversationDraft = page.getByPlaceholder("Write a message");
@@ -2487,12 +2500,12 @@ test("uncertain execution stays unresolved, and runtime details never become mil
         "Not complete",
     );
     await expect(
-        page.getByRole("button", { name: "Reconcile execution", exact: true }),
+        page.getByRole("button", { name: "Check run outcome", exact: true }),
     ).toBeVisible();
     await expect(
-        page.getByRole("button", { name: "Retry work", exact: true }),
+        page.getByRole("button", { name: "Retry", exact: true }),
     ).toHaveCount(0);
-    await expect(page.locator(".activity-item")).toHaveCount(2);
+    await expect(page.locator("[id^=activity-run-]")).toHaveCount(2);
     await expect(page.locator(".activity-panel")).not.toContainText(
         "Read a file",
     );
@@ -2511,9 +2524,9 @@ test("uncertain execution stays unresolved, and runtime details never become mil
     await expect(
         page.locator("#execution-2 .execution-properties"),
     ).toContainText("5");
-    await page.locator("#execution-events-2 summary").click();
-    await expect(page.locator("#execution-events-2")).toContainText(
-        "Read a file",
+    await page.locator("#technical-2 summary").click();
+    await expect(page.locator("#technical-2")).toContainText(
+        "No repository workspace for this run.",
     );
     await expect(page.locator('a[href^="javascript:"]')).toHaveCount(0);
 });
@@ -2536,15 +2549,15 @@ test("the scoped composer retains command identity and draft until the selected 
             : route.fulfill({ json: {} });
     });
     await page.goto("/work?item=2");
-    const draft = page.getByPlaceholder("Add context to this work…");
+    const draft = page.getByPlaceholder("Message Goblin…");
     await draft.fill("Check connection pooling");
-    await page.getByRole("button", { name: "Save context" }).click();
+    await page.getByRole("button", { name: "Send message" }).click();
     await expect(
         page.getByRole("button", { name: "Resend command" }),
     ).toBeVisible();
     await expect(draft).toHaveValue("Check connection pooling");
     await expect(
-        page.getByRole("button", { name: "Save context" }),
+        page.getByRole("button", { name: "Send message" }),
     ).toBeDisabled();
     await expect(page.locator(".activity-panel")).not.toContainText(
         "Check connection pooling",
@@ -2579,12 +2592,262 @@ test("corrupt command recovery does not prevent the workspace from opening", asy
         "saved command could not be recovered",
     );
     await page
-        .getByPlaceholder("Add context to this work…")
+        .getByPlaceholder("Message Goblin…")
         .fill("Continue with the saved Work.");
     await expect(
-        page.getByRole("button", { name: "Save context" }),
+        page.getByRole("button", { name: "Send message" }),
     ).toBeEnabled();
     await expect(
         page.getByRole("button", { name: "Resend command" }),
     ).toHaveCount(0);
+});
+
+test("Activity explains a partial GitHub effect through reconciliation and retained diagnostics", async ({
+    page,
+}) => {
+    await workspace(page);
+    const at = "2026-11-28T04:00:00Z";
+    await page.clock.setFixedTime(new Date("2026-11-28T04:05:00Z"));
+    let state = "Uncertain";
+    let closed = false;
+    const runIds = ["10", "11", "12", "13", "14"];
+    const target = {
+        runtime: "codex",
+        repository: {
+            repository: "owner/project",
+            grant: {
+                login: "owner",
+                branch: "goblin/work-1",
+                baseBranch: "main",
+                allowPush: true,
+                allowPullRequest: true,
+                authorizationSource: "ExplicitApproval",
+            },
+        },
+    };
+    const queued = runIds.map((attemptId, index) => ({
+        sequence: String(index * 10 + 1),
+        attemptId,
+        kind: "ExecutionQueued",
+        occurredAt: at,
+    }));
+    const history = [
+        { sequence: "0", kind: "Created", occurredAt: at },
+        queued[0],
+        {
+            sequence: "3",
+            attemptId: "10",
+            kind: "ChangesRequested",
+            text: "Follow up with the short SHA.",
+            occurredAt: at,
+        },
+        queued[1],
+        {
+            sequence: "14",
+            attemptId: "11",
+            kind: "RetryRequested",
+            occurredAt: at,
+        },
+        queued[2],
+        queued[3],
+        queued[4],
+        {
+            sequence: "42",
+            attemptId: "14",
+            kind: "ExecutionUncertain",
+            occurredAt: at,
+        },
+    ];
+    await page.route("**/api/work", (route) =>
+        route.fulfill({
+            json: [
+                {
+                    version: String(history.length),
+                    createdAt: at,
+                    updatedAt: at,
+                    work: {
+                        id: "1",
+                        title: "Check a draft",
+                        description: "Check a draft",
+                        agentId: "1",
+                        status: closed ? "Cancelled" : "NeedsAttention",
+                        attention: closed
+                            ? undefined
+                            : {
+                                  reason:
+                                      state === "Uncertain"
+                                          ? "UncertainExecution"
+                                          : "Failure",
+                              },
+                        workspace: { repository: "owner/project" },
+                        attempts: [
+                            "Succeeded",
+                            "Failed",
+                            "Succeeded",
+                            "Cancelled",
+                            state,
+                        ].map((status, i) => ({
+                            id: runIds[i],
+                            status,
+                            target,
+                            queuedAt: at,
+                            startedAt: at,
+                            releaseWorkspace: true,
+                            checkpointId: i === 0 ? "1" : undefined,
+                        })),
+                        results: [
+                            { attemptId: "10", text: "The first answer." },
+                        ],
+                        history,
+                        decisions: [],
+                        artifacts: [],
+                        gitEffects: [
+                            {
+                                attemptId: "14",
+                                operation: "publish",
+                                state: "Succeeded",
+                                commit: "aaaaaaaa",
+                                url: "https://github.com/owner/project/tree/goblin/work-1",
+                            },
+                            {
+                                attemptId: "14",
+                                operation: "pull-request",
+                                state,
+                            },
+                        ],
+                    },
+                },
+            ],
+        }),
+    );
+    await page.route("**/api/identities", (route) =>
+        route.fulfill({ json: { ids: ["1001"] } }),
+    );
+    await page.route("**/api/work/commands", async (route) => {
+        expect(route.request().postDataJSON().action).toBe("Reconcile");
+        state = "Failed";
+        history.push(
+            {
+                sequence: "43",
+                attemptId: "14",
+                kind: "ReconciliationRequested",
+                occurredAt: at,
+            },
+            {
+                sequence: "44",
+                attemptId: "14",
+                kind: "ExecutionStopped",
+                occurredAt: "2026-11-28T04:04:56Z",
+            },
+            {
+                sequence: "45",
+                attemptId: "14",
+                kind: "ReconciliationChecked",
+                text: "The run stopped. Its failure is confirmed.",
+                occurredAt: "2026-11-28T04:04:56Z",
+            },
+        );
+        await route.fulfill({ json: {} });
+    });
+    await page.route("**/api/work/1/runs/14/diagnostics", (route) =>
+        route.fulfill({
+            json: [
+                {
+                    turn: 1,
+                    allocation: 1,
+                    finishedAt: at,
+                    outcome: "Failed",
+                    phases: [
+                        { stage: "CreateDraftPullRequest", startedAt: at },
+                    ],
+                },
+            ],
+        }),
+    );
+    await page.route("**/api/work/1/changes", (route) =>
+        route.fulfill({
+            json: {
+                checkpoint: {
+                    attemptId: "10",
+                    repository: "owner/project",
+                    branch: "goblin/work-1",
+                    commitSha: "aaaaaaaa",
+                },
+                baseCommitSha: "aaaaaaaa",
+                patch: "",
+            },
+        }),
+    );
+    await page.goto("/work?item=1");
+    const recovery = page.getByRole("region", { name: "Current status" });
+    await expect(recovery).toContainText("Checking draft PR creation outcome");
+    await expect(
+        recovery.getByRole("link", {
+            name: "Published goblin/work-1 at aaaaaaa",
+        }),
+    ).toBeVisible();
+    await expect(
+        recovery.getByRole("button", { name: "Retry", exact: true }),
+    ).toHaveCount(0);
+    await recovery.getByRole("button", { name: "Check run outcome" }).click();
+    await expect(recovery).toContainText("Draft PR creation failed");
+    await expect(recovery).toContainText("Check requested");
+    await expect(recovery).toContainText("4m 56s of uncertainty");
+    await expect(
+        recovery.getByRole("button", { name: "Retry", exact: true }),
+    ).toBeEnabled();
+    await expect(
+        page.getByText("Run 1 · Empty checkpoint", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("Run 5 · No checkpoint saved", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Activity timeline" }).click();
+    const activity = page.getByRole("dialog", { name: "Activity timeline" });
+    const created = activity
+        .locator("details")
+        .filter({ hasText: "Work created" });
+    const createdSummary = created.locator("summary");
+    const relativeTime = createdSummary.locator("time");
+    await expect(relativeTime).toHaveText("5m ago");
+    await expect(relativeTime).toHaveCSS("font-weight", "400");
+    await expect(createdSummary.getByText("Work created")).toHaveCSS(
+        "font-weight",
+        "500",
+    );
+    await createdSummary.press("Enter");
+    const exactTime = created.locator(".activity-context time");
+    await expect(exactTime).toBeVisible();
+    await expect(exactTime).toHaveAttribute("datetime", at);
+    await expect(exactTime).toHaveCSS("font-weight", "400");
+    await createdSummary.press("Enter");
+    await expect(activity.locator("[id^=activity-run-]")).toHaveCount(5);
+    await expect(activity.locator("#activity-run-12 > summary")).toContainText(
+        "Run 3 · Retry · Succeeded",
+    );
+    await expect(activity.locator("#activity-run-13 > summary")).toContainText(
+        "Run 4 · Follow-up · Cancelled",
+    );
+    const latest = activity.locator("#activity-run-14");
+    await expect(latest.locator("summary")).toContainText("Stop confirmed");
+    await expect(latest.locator("summary")).toContainText(
+        "Branch published · Draft PR failed",
+    );
+    await latest.locator("summary").click();
+    await activity.screenshot({
+        path: test.info().outputPath("activity-timeline.png"),
+    });
+    await latest.getByRole("button", { name: "Open run details" }).click();
+    const run = page.locator("#execution-14");
+    await run.getByText("Technical details", { exact: true }).click();
+    await run
+        .getByRole("button", { name: "Read workspace diagnostics" })
+        .click();
+    await expect(run.getByRole("status")).toContainText(
+        "Create Draft Pull Request",
+    );
+    closed = true;
+    await refreshWorkspace(page);
+    await expect(run).toContainText("Workspace diagnostics unavailable.");
+    await expect(run).toContainText("Draft PR creation failed");
 });

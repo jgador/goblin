@@ -23,6 +23,13 @@ if (args.Length is 1 or 2 && args[0] == "--workspace-files")
     Environment.ExitCode = Goblin.Execution.WorkspaceFiles.Run(args.Length == 2 ? args[1] : null);
     return;
 }
+if (args.Length > 0 && args[0] == "--workspace-run-diagnostics")
+{
+    Environment.ExitCode = args.Length == 3 && long.TryParse(args[1], out long attemptId) &&
+        int.TryParse(args[2], out int lastTurn) && attemptId > 0 && lastTurn > 0
+        ? Goblin.Execution.WorkspaceRunDiagnostics.Run(attemptId, lastTurn) : 1;
+    return;
+}
 if (args.Length == 1 && args[0] == "--sandbox-execute")
 {
     Environment.ExitCode = await Goblin.Execution.SandboxWorker.RunAsync();

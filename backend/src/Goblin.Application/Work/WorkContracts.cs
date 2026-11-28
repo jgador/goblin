@@ -27,7 +27,8 @@ public enum WorkAction
     [JsonStringEnumMemberName("DenyRepository")]
     DenyGitRepository,
 
-    Rename
+    Rename,
+    FollowUp
 }
 
 public sealed class WorkCommand

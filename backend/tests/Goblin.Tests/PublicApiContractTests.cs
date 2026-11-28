@@ -32,7 +32,7 @@ public sealed class PublicApiContractTests
         typeof(Api.ConversationView), typeof(Api.AuthenticationState), typeof(Api.PromptResult),
         typeof(Api.ModelCatalogView), typeof(Api.RuntimeCapabilities), typeof(Api.GitHubState),
         typeof(Api.EnabledGitRepository), typeof(Api.GitRepositoryInfo), typeof(Api.WorkspaceView),
-        typeof(Api.SlackState), typeof(Api.SlackLinkCode), typeof(Api.WorkPatchView)
+        typeof(Api.SlackState), typeof(Api.SlackLinkCode), typeof(Api.WorkPatchView), typeof(Api.RunDiagnostic)
     ];
 
     [Fact]
@@ -98,7 +98,8 @@ public sealed class PublicApiContractTests
                 TypeInfoResolver = (options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver()).WithAddedModifier(info =>
                 {
                     string? internalField = info.Type == typeof(Goblin.Core.Work.GitRepositoryGrant) ? "attemptId"
-                        : info.Type == typeof(Goblin.Core.Work.WorkWorkspace) ? "baseCommitSha" : null;
+                        : info.Type == typeof(Goblin.Core.Work.WorkWorkspace) ? "baseCommitSha"
+                        : info.Type == typeof(Goblin.Application.GitRepositories.GitRepositoryEffect) ? "workId" : null;
                     if (internalField is not null) info.Properties.Single(p => p.Name == internalField).ShouldSerialize = (_, _) => false;
                 })
             };

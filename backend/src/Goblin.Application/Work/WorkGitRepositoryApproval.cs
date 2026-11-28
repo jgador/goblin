@@ -61,16 +61,17 @@ public sealed partial class WorkStore
     // expected version and connection generation are checked again when saving.
     private async Task<GitRepositoryProposal?> ProposalAsync(WorkCommand command, CancellationToken token)
     {
-        if (command.Action is not (WorkAction.Execute or WorkAction.Retry or WorkAction.PrepareGitRepository)) return null;
+        if (command.Action is not (WorkAction.Execute or WorkAction.Retry or WorkAction.FollowUp or WorkAction.PrepareGitRepository)) return null;
         WorkView view = await GetAsync(command.WorkId, token);
         if (view.Version != command.ExpectedVersion) throw new ApplicationFailure("work_changed");
         await using GoblinDbContext db = await _dbFactory.CreateDbContextAsync(token);
         Persistence.Entities.GithubRepository[] known = await db.GithubRepositories.AsNoTracking().ToArrayAsync(token);
         GitRepositorySelection? selected = command.GitRepository;
-        string[] references = GitRepositoryReferences.Find(view.Work, [.. known.Select(x => x.Name)]);
+        string[] references = GitRepositoryReferences.Find(view.Work, [.. known.Select(x => x.Name)],
+            command.Action == WorkAction.FollowUp ? command.Text : null);
+        GitRepositoryChange? prior = LastRepository(view.Work);
         string? name = selected?.GitRepository ?? (command.Action == WorkAction.PrepareGitRepository ? command.Text?.Trim() : null)
-            ?? (references.Length == 1 ? references[0] : null)
-            ?? view.Work.Attempts.LastOrDefault()?.Target.GitRepository?.GitRepository;
+            ?? prior?.GitRepository ?? (references.Length == 1 ? references[0] : null);
         if (name is null) return null;
         if (!name.Contains('/') && _gitRepositoryCatalog is not null)
         {
@@ -86,7 +87,7 @@ public sealed partial class WorkStore
             }
             name = matches.Distinct(StringComparer.OrdinalIgnoreCase).SingleOrDefault() ?? throw new ApplicationFailure("repository_unavailable");
         }
-        GitDeliveryIntent delivery = command.Delivery ?? GitRepositoryIntent.Delivery(view.Work);
+        GitDeliveryIntent delivery = DeliveryFor(command.Delivery, prior, name);
         delivery.Validate();
         GitRepositoryAccount account;
         GitRepositoryInfo info;
@@ -106,7 +107,7 @@ public sealed partial class WorkStore
             info = new(gitRepository.Id, gitRepository.Name, gitRepository.DefaultBranch, true);
         }
         if ((delivery.Push || delivery.OpenPullRequest) && !info.CanPush) throw new ApplicationFailure("repository_unavailable");
-        return new(info, account, RequestedGitRepository(info.Name, account, selected), delivery);
+        return new(info, account, RequestedGitRepository(info.Name, account, selected, prior), delivery);
     }
 
     private static async Task SaveProposalAsync(GoblinDbContext db, WorkItem work, long id, ExecutionTarget target,
@@ -127,9 +128,25 @@ public sealed partial class WorkStore
             !enabled, retry, now, proposal.Info.DefaultBranch);
     }
 
-    internal static GitRepositoryChange RequestedGitRepository(string name, GitRepositoryAccount account, GitRepositorySelection? selected = null) =>
-        new(name, string.IsNullOrWhiteSpace(selected?.GitAuthorName) ? account.Login : selected.GitAuthorName,
-            string.IsNullOrWhiteSpace(selected?.GitAuthorEmail) ? $"{account.AccountId}+{account.Login}@users.noreply.github.com" : selected.GitAuthorEmail);
+    internal static GitRepositoryChange RequestedGitRepository(string name, GitRepositoryAccount account,
+        GitRepositorySelection? selected = null, GitRepositoryChange? previous = null)
+    {
+        GitRepositoryChange? prior = previous?.GitRepository.Equals(name, StringComparison.OrdinalIgnoreCase) == true ? previous : null;
+        return new(name, string.IsNullOrWhiteSpace(selected?.GitAuthorName) ? prior?.GitAuthorName ?? account.Login : selected.GitAuthorName,
+            string.IsNullOrWhiteSpace(selected?.GitAuthorEmail) ? prior?.GitAuthorEmail ?? $"{account.AccountId}+{account.Login}@users.noreply.github.com" : selected.GitAuthorEmail);
+    }
+
+    private static GitRepositoryChange? LastRepository(WorkSnapshot work) =>
+        work.Attempts.LastOrDefault(x => x.Target.GitRepository?.Grant is not null)?.Target.GitRepository;
+
+    internal static GitDeliveryIntent DeliveryFor(GitDeliveryIntent? selected, GitRepositoryChange? previous, string name)
+    {
+        GitRepositoryGrant? prior = previous?.GitRepository.Equals(name, StringComparison.OrdinalIgnoreCase) == true ? previous.Grant : null;
+        return selected is null
+            ? new(prior?.BaseBranch, prior?.PublishesChanges() == true,
+                prior?.AllowsOperation(GitRepositoryOperationKind.PullRequest) == true)
+            : selected with { BaseBranch = selected.BaseBranch ?? prior?.BaseBranch };
+    }
 
     private static async Task<string?> GitRequesterAsync(GoblinDbContext db, long workId, CancellationToken token)
     {
@@ -146,33 +163,46 @@ public sealed partial class WorkStore
         WorkCommand command, CancellationToken token)
     {
         Persistence.Entities.GithubRepository[] known = await db.GithubRepositories.ToArrayAsync(token);
-        string[] names = command.GitRepository is { } selected ? [selected.GitRepository] : GitRepositoryReferences.Find(work, [.. known.Select(x => x.Name)]);
+        GitRepositoryChange? prior = LastRepository(work);
+        string[] names = command.GitRepository is { } selected ? [selected.GitRepository] :
+            prior is not null ? [prior.GitRepository] : GitRepositoryReferences.Find(work, [.. known.Select(x => x.Name)]);
         if (names.Length != 1) return null;
         Persistence.Entities.GithubRepository? repository = known.SingleOrDefault(x => x.Enabled && x.Name.Equals(names[0], StringComparison.OrdinalIgnoreCase));
         if (repository is null) return null;
         Persistence.Entities.GithubConnection connection = await db.GithubConnections.SingleAsync(x => x.Id == repository.ConnectionId, token);
         if (connection.Availability != "Connected" || connection.Generation is null || connection.AccountId is null || connection.Login is null) return null;
         var account = new GitRepositoryAccount(connection.Generation, connection.AccountId, connection.Login);
-        GitDeliveryIntent delivery = command.Delivery ?? GitRepositoryIntent.Delivery(work);
+        GitDeliveryIntent delivery = DeliveryFor(command.Delivery, prior, repository.Name);
         delivery.Validate();
         return new(new(repository.Id, repository.Name, repository.DefaultBranch, true), account,
-            RequestedGitRepository(repository.Name, account, command.GitRepository), delivery);
+            RequestedGitRepository(repository.Name, account, command.GitRepository, prior), delivery);
     }
 
     private static async Task AuthorizeEnabledProposalAsync(GoblinDbContext db, Wolverine.EntityFrameworkCore.IDbContextOutbox outbox,
-        WorkItem work, DateTimeOffset now, CancellationToken token)
+        WorkItem work, bool externalConversation, DateTimeOffset now, CancellationToken token)
     {
         if (work.GitRepositoryAuthorization is not { EnableGitRepository: false, Status: GitRepositoryAuthorizationStatus.Pending } approval ||
             work.CurrentAttempt?.CleanupPending == true) return;
+        GitRepositoryChange repository = approval.Target.GitRepository!;
+        GitRepositoryGrant grant = repository.Grant!;
+        if (grant.AllowPush || grant.AllowPullRequest) return;
+        GitRepositoryChange? prior = LastRepository(work.Snapshot());
+        GitRepositoryGrant? priorGrant = prior?.Grant;
+        bool sameLocalScope = priorGrant is not null && !priorGrant.AllowPush && !priorGrant.AllowPullRequest &&
+            grant == priorGrant with { AttemptId = grant.AttemptId, AuthorizationSource = grant.AuthorizationSource } &&
+            repository.GitAuthorName == prior!.GitAuthorName && repository.GitAuthorEmail == prior.GitAuthorEmail;
+        if (!sameLocalScope && !(externalConversation && prior is null)) return;
         await GitHubStore.AcceptAsync(db, approval, token);
-        work.AuthorizeGitRepository(approval.Id, approval.Target, now);
+        work.AuthorizeGitRepository(approval.Id, approval.Target, now,
+            sameLocalScope ? GitAuthorizationSource.PreviousRun : GitAuthorizationSource.EnabledRepository);
         await outbox.PublishAsync(new DispatchWork(work.Id, approval.Id));
     }
 
     private static async Task ContinueEnabledGitRepositoryAsync(GoblinDbContext db, Wolverine.EntityFrameworkCore.IDbContextOutbox outbox,
-        WorkItem work, WorkCommand command, DateTimeOffset now, CancellationToken token)
+        WorkItem work, WorkCommand command, bool externalConversation, DateTimeOffset now, CancellationToken token)
     {
         if (work.Attention?.Reason != AttentionReason.GitRepositoryRequired || work.GitRepositoryRequest is not { } request ||
+            work.GitRepositoryAuthorization is not null ||
             work.CurrentAttempt?.CleanupPending == true || work.CurrentAttempt?.Status is AttemptStatus.Failed or AttemptStatus.Uncertain) return;
         // A plain "yes", runtime output, or unrelated context cannot approve a
         // pending request. Require the user's current message to name the repository.
@@ -183,6 +213,6 @@ public sealed partial class WorkStore
             new(command.CommandId, command.WorkId, command.Action) { GitRepository = new(references[0]) }, token);
         if (proposal is null) return;
         await SaveProposalAsync(db, work, await IdentitySequence.NextAsync(db, IdentityKind.Attempt, token), request.Target, proposal, false, now, token);
-        await AuthorizeEnabledProposalAsync(db, outbox, work, now, token);
+        await AuthorizeEnabledProposalAsync(db, outbox, work, externalConversation, now, token);
     }
 }

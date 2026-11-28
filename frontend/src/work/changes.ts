@@ -3,7 +3,12 @@ import { hunkRange, parseDiff, type DiffFile } from "./diff.js";
 import { escapeHtml as e, icon } from "./presentation.js";
 
 type SavedPatch = {
-    checkpoint: { repository: string; branch: string; commitSha: string };
+    checkpoint: {
+        repository: string;
+        branch: string;
+        commitSha: string;
+        attemptId?: string;
+    };
     baseCommitSha: string;
     patch: string;
 };
@@ -28,6 +33,11 @@ export class WorkChangesPanel {
     private workId?: string;
     private checkpointId?: string;
     private forReview = false;
+    private runs: readonly string[] = [];
+    private savedBy?: string;
+    private displayedRun?: string;
+    private latestWithoutCheckpoint = false;
+    private readonly latestNotice: HTMLElement;
     private selected?: { review: boolean; previewCheckpointId?: string };
     private files: DiffFile[] = [];
     private fileIndex = 0;
@@ -41,7 +51,11 @@ export class WorkChangesPanel {
             <header class="changes-preview-header">
                 <h2 id="changes-preview-title" tabindex="-1">Changes</h2>
             </header>
+            <p class="changes-preview-status" data-latest-checkpoint hidden></p>
             <div class="changes-preview-body"></div>`;
+        this.latestNotice = this.preview.querySelector(
+            "[data-latest-checkpoint]",
+        )!;
         this.previewBody = this.preview.querySelector(".changes-preview-body")!;
         this.element.className = "work-changes";
         this.element.id = "work-changes";
@@ -155,13 +169,19 @@ export class WorkChangesPanel {
             );
             if (this.selected !== selection || selection.review) return;
             const { checkpoint, baseCommitSha, patch } = saved;
+            this.displayedRun = checkpoint.attemptId ?? this.savedBy;
+            this.updateLatestNotice();
+            const origin = this.runs.indexOf(this.displayedRun ?? "") + 1;
+            const run = origin ? `Run ${origin} · ` : "";
             this.files = parseDiff(patch);
             selection.previewCheckpointId = checkpointId;
             if (!this.files.length) {
                 this.previewStatus(
                     patch
                         ? "Could not display the saved diff."
-                        : "No changes at this checkpoint.",
+                        : run
+                          ? run + "Empty checkpoint"
+                          : "No changes at this checkpoint.",
                 );
                 return;
             }
@@ -180,7 +200,7 @@ export class WorkChangesPanel {
             this.previewBody.innerHTML = `
                 <div id="changes-preview-scope" class="changes-preview-scope">
                     <span class="changes-preview-reference">${icon("branch")}<span>${e(checkpoint.repository)}<span class="changes-branch">${e(checkpoint.branch)}</span></span></span>
-                    <span class="changes-preview-stats">${label}${totalsMarkup}</span>
+                    <span class="changes-preview-stats">${e(run)}${label}${totalsMarkup}</span>
                 </div>
                 <button type="button" class="secondary changes-preview-entry" data-action="review-diff" aria-describedby="changes-preview-scope">Review changes${icon("chevron")}</button>`;
             if (restoreFocus) this.previewBody.querySelector("button")?.focus();
@@ -219,7 +239,14 @@ export class WorkChangesPanel {
         return true;
     }
 
-    setWork(workId?: string, checkpointId?: string, forReview = false) {
+    setWork(
+        workId?: string,
+        checkpointId?: string,
+        forReview = false,
+        runs: readonly string[] = [],
+        savedBy?: string,
+        latestWithoutCheckpoint = false,
+    ) {
         const newWork = this.workId !== workId;
         const newCheckpoint = this.checkpointId !== checkpointId;
         const newReview = forReview && !this.forReview;
@@ -231,6 +258,10 @@ export class WorkChangesPanel {
         this.workId = workId;
         this.checkpointId = checkpointId;
         this.forReview = forReview;
+        this.runs = runs;
+        this.savedBy = savedBy;
+        this.latestWithoutCheckpoint = latestWithoutCheckpoint;
+        this.updateLatestNotice();
         if (
             workId &&
             (newWork ||
@@ -241,6 +272,7 @@ export class WorkChangesPanel {
     }
 
     close() {
+        this.displayedRun = undefined;
         this.selected = undefined;
         this.restoreReviewFocus = false;
         this.files = [];
@@ -250,6 +282,16 @@ export class WorkChangesPanel {
         this.toolbar.hidden = true;
         this.totals.replaceChildren();
         this.body.replaceChildren();
+    }
+
+    private updateLatestNotice() {
+        const missing =
+            this.latestWithoutCheckpoint &&
+            this.displayedRun !== this.runs.at(-1);
+        this.latestNotice.hidden = !missing;
+        this.latestNotice.textContent = missing
+            ? `Run ${this.runs.length} · No checkpoint saved`
+            : "";
     }
 
     private previewStatus(message: string, canReload = false) {

@@ -32,6 +32,10 @@ import {
     renderOutputs,
     renderProgress,
     reviewableResult,
+    runOutcome,
+    runNumber,
+    runDuration,
+    type RunDiagnostics,
 } from "./surface.js";
 import type { WorkspaceController } from "./workspace.js";
 import { canGenerateWorkTitle } from "./workspace.js";
@@ -151,7 +155,6 @@ type WorkspaceViewInput = {
     refreshInterval: number;
     refreshIntervals: readonly number[];
     draft: string;
-    changing: boolean;
     authenticated: boolean;
     sessionChecked: boolean;
     sessionFailures: number;
@@ -165,6 +168,7 @@ type WorkspaceViewInput = {
     titleEdit?: { workId: string; original: string | null; value: string };
     model: Parameters<typeof renderModelPicker>[0] | undefined;
     canExecute: boolean;
+    diagnostics: ReadonlyMap<string, RunDiagnostics>;
 };
 
 export function renderWorkspace(input: WorkspaceViewInput) {
@@ -184,7 +188,6 @@ export function renderWorkspace(input: WorkspaceViewInput) {
         refreshInterval,
         refreshIntervals,
         draft,
-        changing,
         authenticated,
         sessionChecked,
         sessionFailures,
@@ -194,6 +197,7 @@ export function renderWorkspace(input: WorkspaceViewInput) {
         titleEdit,
         model,
         canExecute,
+        diagnostics,
     } = input;
     const { view, selected, activeChat, isDirectory } = navigation;
     const inbox = view === "board";
@@ -241,8 +245,9 @@ export function renderWorkspace(input: WorkspaceViewInput) {
         text: string,
         primary = false,
         disabled = false,
+        descriptionId?: string,
     ) =>
-        `<button class="${primary ? "primary" : "secondary"}" data-action="${action}" ${disabled || submission.sending || ((submission.pending || workUnavailable) && !["resend", "dismiss", "new-work"].includes(action)) ? "disabled" : ""}>${e(text)}</button>`;
+        `<button class="${primary ? "primary" : "secondary"}" data-action="${action}" ${descriptionId ? `aria-describedby="${e(descriptionId)}"` : ""} ${disabled || submission.sending || ((submission.pending || workUnavailable) && !["resend", "dismiss", "new-work"].includes(action)) ? "disabled" : ""}>${e(text)}</button>`;
     function message(author: string, text: string, at?: string) {
         return `<div class="message"><div class="${author === "Goblin" ? "bot-avatar" : "avatar"}">${author === "Goblin" ? '<img src="/assets/branding/icon.svg" alt="">' : "You"}</div><div><div class="message-name">${e(author)}<time>${at ? e(time(at)) : ""}</time></div><div class="message-text"><p class="preserve-lines">${e(text)}</p></div></div></div>`;
     }
@@ -273,26 +278,30 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                 ? "Create work"
                 : kind === "chat"
                   ? "Save message"
-                  : changing
-                    ? "Send change request"
-                    : closed
-                      ? "Add note"
-                      : work?.attention?.reason ===
-                          AttentionReason.InputRequired
-                        ? "Send answer"
-                        : "Save context";
-        const help = closed ? "Saving a note keeps this Work closed." : "";
+                  : "Send message";
+        const help = closed
+            ? "This message will be saved as a note."
+            : review
+              ? canExecute
+                  ? "Send to run a follow-up."
+                  : "Connect Codex to run a follow-up."
+              : work?.attention?.reason === AttentionReason.InputRequired
+                ? work.attempts.at(-1)?.status === "Waiting"
+                    ? "Send to continue this run."
+                    : "Send to save your answer."
+                : "Messages are saved as context for the next run.";
         const input = `<label class="sr-only" for="reply">${e(placeholder)}</label><textarea id="reply" name="reply" rows="${prompt ? 1 : 2}" maxlength="4000" placeholder="${e(placeholder)}" required ${prompt || help ? 'aria-describedby="composer-help"' : ""} ${submission.sending ? "disabled" : ""}>${e(draft)}</textarea>`;
         const blocked =
             submission.sending ||
             submission.pending ||
             workUnavailable ||
-            (kind === "new" && !canCreate);
-        const send = `<button class="send" type="submit" ${blocked ? 'data-blocked="true"' : ""} ${blocked || !draft.trim() ? "disabled" : ""}>${sendLabel}${icon(prompt && kind === "new" ? "plus" : "up")}</button>`;
+            (kind === "new" && !canCreate) ||
+            (!prompt && !!review && !canExecute);
+        const send = `<button class="send${prompt ? "" : " send-message"}" type="submit" ${prompt ? "" : 'aria-label="Send message" title="Send"'} ${blocked ? 'data-blocked="true"' : ""} ${blocked || !draft.trim() ? "disabled" : ""}>${prompt ? sendLabel : ""}${icon(kind === "new" ? "plus" : "up")}</button>`;
         if (prompt)
             return `<div class="composer-wrap"><form class="composer prompt-composer" data-form="${kind}">${input}<div class="composer-footer"><div class="composer-footer-start">${kind === "new" ? connectionMenu() : ""}</div>${send}</div></form><p id="composer-help" class="composer-hint">${kind === "new" ? "Codex writes a title from your description. Start execution from the Ready item." : "Save messages in this conversation. Choose Track this work to turn it into a Work item."}</p></div>`;
-        const workTools = `${work && (work.results.length || work.artifacts.length) ? `<button class="composer-chip" type="button" data-action="view-outputs" aria-controls="work-outputs">${icon("file")}Outputs</button>` : ""}${changing ? `<button class="composer-chip" type="button" data-action="changes" ${submission.sending ? "disabled" : ""}>${icon("close")}Cancel change request</button>` : ""}${help ? `<p id="composer-help" class="composer-hint">${help}</p>` : ""}`;
-        return `<div class="composer-wrap"><form class="composer" data-form="work">${input}<div class="composer-footer"><div class="composer-footer-start">${workTools}</div>${send}</div></form></div>`;
+        const workTools = `${work && (work.results.length || work.artifacts.length) ? `<button class="composer-chip" type="button" data-action="view-outputs" aria-controls="work-outputs">${icon("file")}Outputs</button>` : ""}<p id="composer-help" class="composer-hint">${help}</p>`;
+        return `<div class="composer-wrap">${work && (review || work.attention?.reason === AttentionReason.InputRequired) && work.attempts.at(-1)?.target.repository ? repositoryScope(work) : ""}<form class="composer" data-form="work">${input}<div class="composer-footer"><div class="composer-footer-start">${workTools}</div>${send}</div></form></div>`;
     }
     function renderWorkspaceMenu() {
         return `<details id="workspace-menu" class="workspace-menu">
@@ -455,30 +464,29 @@ export function renderWorkspace(input: WorkspaceViewInput) {
         const w = item.work,
             attempt = w.attempts.at(-1);
         const outputCount = w.results.length + w.artifacts.length;
-        return `<details id="work-outputs" class="work-reference"><summary><span>Saved outputs <span class="output-count">${outputCount}</span></span>${icon("chevron", "disclosure-icon")}</summary><section class="work-reference-content" aria-label="Outputs">${renderOutputs(w)}</section></details>
-        <details id="work-reference" class="work-reference"><summary>Execution details${icon("chevron", "disclosure-icon")}</summary><div class="work-reference-content work-support">
+        return `<details id="work-outputs" class="work-reference"><summary class="work-disclosure"><span>Saved outputs <span class="output-count">${outputCount}</span></span>${icon("chevron", "disclosure-icon")}</summary><section class="work-reference-content" aria-label="Outputs">${renderOutputs(w)}</section></details>
+        <details id="work-reference" class="work-reference"><summary class="work-disclosure">Execution details${icon("chevron", "disclosure-icon")}</summary><div class="work-reference-content work-support">
         ${w.decisions.length ? `<section class="work-section" aria-labelledby="decisions-heading"><div class="section-content"><div class="section-heading"><h3 id="decisions-heading">Decisions</h3><span class="section-count">${w.decisions.length}</span></div>${renderDecisions(w)}</div></section>` : ""}
         <section class="work-section progress-section" aria-labelledby="progress-heading"><div class="section-content"><div class="section-heading"><h3 id="progress-heading">Progress</h3></div>${renderProgress(item)}</div></section>
-        ${w.attempts.length ? `<section class="work-section executions-section" aria-labelledby="executions-heading"><div class="section-content"><div class="section-heading"><h3 id="executions-heading">Executions</h3><span class="section-count">${w.attempts.length}</span></div>${renderExecutions(w)}</div></section>` : ""}
+        ${w.attempts.length ? `<section class="work-section executions-section" aria-labelledby="executions-heading"><div class="section-content"><div class="section-heading"><h3 id="executions-heading">Runs</h3></div>${renderExecutions(w, diagnostics)}</div></section>` : ""}
         <section class="work-section work-info" aria-labelledby="work-info-heading"><div class="section-content"><div class="section-heading"><h3 id="work-info-heading">Details</h3></div><dl class="work-properties"><dt>Created</dt><dd>${e(time(item.createdAt))}</dd><dt><button class="text-button" data-action="settings-agents">Agent ${icon("arrow")}</button></dt><dd>${e(workAgent(w)?.name ?? "Goblin")}</dd>${attempt?.target.repository ? `<dt>Repository</dt><dd class="preserve-lines">${e(attempt.target.repository.repository)}${attempt.target.repository.grant ? `<span class="repository-branch">${icon("branch")}${e(attempt.target.repository.grant.branch)}</span>` : ""}</dd>` : ""}</dl><div class="work-info-actions"><button class="text-button" data-action="clarify-request">${icon("chat")}Clarify request</button><button class="text-button" data-action="settings-github">${icon("github")}GitHub</button></div>${review ? cancelWork(w) : ""}</div></section>
         </div></details>`;
     }
     function renderSelectedWork(item: View) {
         const w = item.work;
-        const reply = changing
-            ? "What would you like Goblin to change?"
-            : w.attention?.reason === AttentionReason.InputRequired
-              ? "Answer Goblin’s question…"
-              : w.status === WorkStatus.Completed ||
-                  w.status === WorkStatus.Cancelled
-                ? "Write a note…"
-                : "Add context to this work…";
+        const reply = "Message Goblin…";
         const patchHost = '<div id="work-changes-preview-host"></div>';
+        const completionNote = w.workspace
+            ? "review-completion-note"
+            : undefined;
         const reviewArea = review
             ? `<section class="review-decision" aria-labelledby="review-heading"><h2 id="review-heading">Review result</h2>
                 ${patchHost}
-                <p>Approving the result completes this Work.${w.workspace ? " Goblin then deletes its local workspace files." : ""}</p>
-                <div class="work-state-actions">${button("approve", "Approve & complete", true)}${button("changes", "Request changes", false, changing)}</div></section>`
+                <div class="review-approval">
+                    ${completionNote ? `<p id="${completionNote}">Completing this Work deletes its local workspace files.</p>` : ""}
+                    ${button("approve", "Approve & complete", true, false, completionNote)}
+                </div>
+                ${w.attempts.at(-1)?.target.repository ? gitHubRepositorySetup(w) : ""}</section>`
             : "";
         return `<div class="work-selection${changesOpen ? " work-review-layout" : ""}">
             <section class="detail" aria-label="Selected work">
@@ -496,7 +504,7 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                     <div class="work-thread-content">
                         <section id="work-conversation" class="work-conversation" aria-label="Conversation about this Work">
                             <details id="work-description" class="work-description">
-                                <summary>Description${icon("chevron", "disclosure-icon")}</summary>
+                                <summary class="work-disclosure">Description${icon("chevron", "disclosure-icon")}</summary>
                                 <p class="work-description-full preserve-lines">${e(w.description)}</p>
                             </details>
                             ${renderConversation(w, workAgent(w)?.name ?? "Goblin", review, reviewArea)}
@@ -513,7 +521,10 @@ export function renderWorkspace(input: WorkspaceViewInput) {
     function gitHubRepositorySetup(w: Work, required = false) {
         const handoff = isRepositoryHandoff(w);
         const approval = w.repositoryAuthorization;
-        const proposed = approval?.target.repository;
+        const previous = w.attempts.findLast(
+            (attempt) => attempt.target.repository?.grant,
+        )?.target.repository;
+        const proposed = approval?.target.repository ?? previous;
         const grant =
             approval?.status === GitRepositoryAuthorizationStatus.Invalidated
                 ? undefined
@@ -541,8 +552,8 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                     <li>${grant.allowPush ? "Push changes to the work branch." : "Keep changes in this Work without pushing."}</li>
                     <li>${grant.allowPullRequest ? "Open a draft pull request." : "No pull request."}</li>
                 </ul></div>
-                ${approval.enableRepository ? '<p class="github-repository-authorization-note">This also enables the repository in Goblin for future requests. Requests naming an enabled repository can start directly.</p>' : ""}
-                <div class="github-repository-actions">${button("authorize-github-repository", approval.enableRepository ? "Enable repository & authorize this Work" : "Authorize this Work", true)}${button("deny-github-repository", "Decline")}</div>
+                ${approval.enableRepository ? '<p class="github-repository-authorization-note">This also enables the repository in Goblin for future requests.</p>' : ""}
+                <div class="github-repository-actions">${button("authorize-github-repository", approval.enableRepository ? "Enable repository & run" : approval.retry ? "Approve & retry" : "Approve & run", true)}${button("deny-github-repository", "Decline")}</div>
             </section>`
                 : approval?.status ===
                     GitRepositoryAuthorizationStatus.Invalidated
@@ -551,7 +562,7 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                     ? "<p>Repository access was declined. You can review a different request.</p>"
                     : "";
         return `${preview}<details id="github-repository-options" data-approval="${approval ? `${approval.id}:${approval.status}` : ""}" ${required && !pendingApproval ? "open" : ""}>
-        <summary>${icon("chevron")}${pendingApproval ? "Change repository or actions" : required || handoff ? "Repository access" : w.workspace ? "Repository settings" : "Add repository"}</summary>
+        <summary class="work-disclosure">${pendingApproval ? "Change repository or actions" : required || handoff ? "Repository access" : w.workspace || previous ? "Change Git scope" : "Add repository"}${icon("chevron", "disclosure-icon")}</summary>
         <p>Choose a GitHub repository for this Work. Goblin uses the repository’s default branch and your connected GitHub commit identity unless you specify them.</p>
         ${suggestions.length > 1 ? `<p class="field-hint">Several repositories match: ${e(suggestions.join(", "))}. Choose the full name.</p>` : ""}
         <form class="work-setup github-repository-form" data-form="github-repository" novalidate>
@@ -561,17 +572,16 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                 <p class="field-error" id="github-repository-error" hidden></p>
                 <button type="button" class="text-button" data-action="settings-github">Manage repositories${icon("arrow")}</button>
             </div>
-            <details id="github-repository-advanced"><summary>Branch, delivery, and commit identity</summary>
+            <details id="github-repository-advanced"><summary class="work-disclosure">Branch, delivery, and commit identity${icon("chevron", "disclosure-icon")}</summary>
             <div><label for="github-repository-branch">Base branch</label>
-                <input class="field-control" id="github-repository-branch" name="base-branch" value="${e(grant?.baseBranch ?? "")}" placeholder="From your request or repository default">
+                <input class="field-control" id="github-repository-branch" name="base-branch" value="${e(grant?.baseBranch ?? previous?.grant?.baseBranch ?? "")}" placeholder="Repository default" ${w.workspace ? "readonly" : ""}>
             </div>
             <div><label for="delivery-policy">Git actions</label>
                 <select class="field-control select-control" id="delivery-policy" name="delivery-policy">
                     <button type="button"><selectedcontent></selectedcontent></button>
-                    <option value="message" ${!grant ? "selected" : ""}>Use the actions in my request</option>
-                    <option value="local" ${grant && !grant.allowPush ? "selected" : ""}>Keep changes local</option>
-                    <option value="push" ${grant?.allowPush && !grant.allowPullRequest ? "selected" : ""}>Push changes</option>
-                    <option value="pr" ${grant?.allowPullRequest ? "selected" : ""}>Push and open a draft PR</option>
+                    <option value="local" ${!grant?.allowPush || (!pendingApproval && !grant.authorizationSource) ? "selected" : ""}>Keep changes local</option>
+                    <option value="push" ${grant?.allowPush && !grant.allowPullRequest && (pendingApproval || grant.authorizationSource === "ExplicitApproval") ? "selected" : ""}>Push changes</option>
+                    <option value="pr" ${grant?.allowPullRequest && (pendingApproval || grant.authorizationSource === "ExplicitApproval") ? "selected" : ""}>Push and open a draft PR</option>
                 </select>
             </div>
             <div class="identity-fields">
@@ -579,7 +589,7 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                 <div><label for="git-email">Git commit email (optional)</label><input class="field-control" id="git-email" name="git-email" type="email" value="${e(proposed?.gitAuthorEmail ?? "")}" placeholder="GitHub no-reply email" aria-describedby="git-email-error"><p class="field-error" id="git-email-error" hidden></p></div>
             </div>
             </details>
-            ${runtimes.some((r) => r.repositoryExecution) ? `<p class="field-hint">An enabled repository starts Work. Other repositories require approval first.</p><div class="github-repository-actions"><button id="start-github-repository" type="submit" class="primary" ${submission.sending || submission.pending || (!handoff && !canExecute) ? "disabled" : ""}>Use repository</button></div>` : '<p role="status">Repository execution is unavailable on this Goblin.</p>'}
+            ${runtimes.some((r) => r.repositoryExecution || ("gitRepositoryExecution" in r && r.gitRepositoryExecution)) ? `<p class="field-hint">Choose Git actions here to change permissions. ${review ? "Write your follow-up in the composer before reviewing its scope." : "Review the effective scope before running."}</p><div class="github-repository-actions"><button id="start-github-repository" type="submit" class="primary" ${submission.sending || submission.pending || (!handoff && !canExecute) ? "disabled" : ""}>Review Git scope</button></div>` : '<p role="status">Repository execution is unavailable on this Goblin.</p>'}
         </form>
     </details>`;
     }
@@ -616,14 +626,25 @@ export function renderWorkspace(input: WorkspaceViewInput) {
         if (!repository)
             return '<p class="repository-scope">No repository attached</p>';
         const grant = previous?.grant;
-        const delivery = grant?.allowPullRequest
-            ? "Push and open a draft PR"
-            : grant?.allowPush
-              ? "Push changes"
-              : "Keep changes local";
+        const willPublish =
+            grant?.allowPush &&
+            grant.authorizationSource === "ExplicitApproval";
+        const delivery = willPublish
+            ? grant.allowPullRequest
+                ? "Push and open a draft PR"
+                : "Push changes"
+            : "Keep changes local";
+        const continuing =
+            w.attention?.reason === AttentionReason.InputRequired;
         return `<dl class="execution-properties repository-scope">
-            <dt>${w.workspace ? "Repository" : "Previous repository"}</dt><dd>${e(repository)}</dd>
-            ${grant ? `<dt>Previous base branch</dt><dd>${e(grant.baseBranch)}</dd><dt>Previous delivery</dt><dd>${delivery}</dd>` : ""}
+            <div><dt>Repository</dt><dd>${e(repository)}</dd></div>
+            ${
+                grant
+                    ? `<div><dt>Base branch</dt><dd>${e(grant.baseBranch)}</dd></div>
+            <div><dt>Work branch</dt><dd>${e(grant.branch)}</dd></div>
+            <div><dt>Git actions</dt><dd>${delivery}${willPublish && !continuing ? " · approval required" : ""}</dd></div>`
+                    : ""
+            }
         </dl>`;
     }
     function failureRecovery(w: Work) {
@@ -648,30 +669,33 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                 ? "Close Work that still has a workspace or raise the workspace limit before retrying."
                 : related
                   ? available
-                      ? "Codex is connected now. Check the last attempt before retrying."
+                      ? "Codex is connected now. Review the run before retrying."
                       : availability === ConnectionAvailability.Changing ||
                           availability === ConnectionAvailability.Verifying
                         ? "Wait for the connection check or change to finish before retrying."
                         : "Check the Codex connection before retrying."
-                  : "Review the last attempt before deciding whether to retry.";
-        return `<h3>Recover work</h3>
-            <dl class="execution-properties recovery-facts"><dt>Last attempt</dt><dd>${failure ? failureLabels[failure] : "Execution failed"}${failedAt ? `<time datetime="${e(failedAt)}">${e(time(failedAt))}</time>` : ""}</dd>
+                  : "Review the run and its Git effects before retrying.";
+        return `<h3>${attempt ? `Run ${runNumber(w, attempt.id)} failed` : "Run failed"}</h3>
+            <dl class="execution-properties recovery-facts"><dt>Failure</dt><dd>${failure ? failureLabels[failure] : "Execution failed"}${failedAt ? `<time datetime="${e(failedAt)}">${e(time(failedAt))}</time>` : ""}</dd>
             <dt>Codex now</dt><dd>${currentConnectionStatus(availability)}</dd></dl>
+            ${attempt ? runOutcome(w, attempt) : ""}
             <p>${guidance}</p>
-            ${available ? executionSetup(w) : ""}
-            <div class="work-state-actions">${!available && connectionsLoaded ? manage : ""}${available ? button("retry", "Retry work", true, !canExecute) : ""}${activity}${available && related ? manage : ""}</div>`;
+            ${available ? executionSetup(w) + repositoryScope(w) : ""}
+            <div class="work-state-actions">${!available && connectionsLoaded ? manage : ""}${available ? button("retry", "Retry", true, !canExecute) : ""}${activity}${available && related ? manage : ""}</div>
+            ${available && attempt?.target.repository ? gitHubRepositorySetup(w) : ""}`;
     }
     function cancelWork(w: Work) {
         return `<div class="work-state-secondary">${w.workspace ? "<p>Cancelling this Work deletes its local workspace files.</p>" : ""}${button("cancel", "Cancel work")}</div>`;
     }
     function controls(w: Work) {
+        const attempt = w.attempts.at(-1);
         if (w.attention?.reason === AttentionReason.CleanupRequired)
             return `<section class="decision work-state" aria-label="Current status"><h3>Needs attention</h3><p>The outcome is saved, but Goblin could not finish cleaning up the execution. Reconcile it before continuing.</p>${button("reconcile", "Reconcile execution", true)}</section>`;
         if (w.attempts.at(-1)?.cleanupPending)
             return `<section class="decision work-state" aria-label="Current status"><p>Saving the outcome and finishing execution cleanup…</p></section>`;
         let content = "";
         if (w.status === WorkStatus.Ready)
-            content = `<h3>Ready to start</h3>${executionSetup(w)}${repositoryScope(w)}${workConnection(w)?.availability === ConnectionAvailability.Available ? `${button("execute", "Start work", true, !canExecute)}${gitHubRepositorySetup(w)}` : ""}`;
+            content = `<h3>${attempt ? "Ready for a follow-up" : "Ready to run"}</h3>${executionSetup(w)}${repositoryScope(w)}${workConnection(w)?.availability === ConnectionAvailability.Available ? `${button("execute", attempt ? "Run follow-up" : "Run", true, !canExecute)}${gitHubRepositorySetup(w)}` : ""}`;
         if (review) return "";
         if (w.attention?.reason === AttentionReason.InputRequired) {
             const decision = w.decisions.at(-1);
@@ -688,15 +712,28 @@ export function renderWorkspace(input: WorkspaceViewInput) {
         if (w.attention?.reason === AttentionReason.Failure)
             content = failureRecovery(w);
         if (w.attention?.reason === AttentionReason.UncertainExecution)
-            content = `<h3>Execution needs reconciliation</h3><p>Goblin cannot yet confirm the outcome. Check the execution or stop it before retrying.</p>${button("reconcile", "Reconcile execution", true)}`;
+            content = `<h3>Run ${runNumber(w, attempt?.id)} outcome unconfirmed</h3>${attempt ? runOutcome(w, attempt) : ""}<p>Check the run before retrying.</p>${button("reconcile", "Check run outcome", true)}`;
         if (
             [
                 WorkStatus.Queued,
                 WorkStatus.InProgress,
                 WorkStatus.Cancelling,
             ].some((value) => value === w.status)
-        )
-            content = `<div class="progress-title">${icon("activity")} ${w.status === WorkStatus.InProgress ? "Goblin is working" : e(label(w.status))}</div><p>You can close this page. Accepted work continues independently.</p>`;
+        ) {
+            const phase =
+                attempt?.status === "Starting"
+                    ? attempt.target.repository
+                        ? "Preparing repository workspace"
+                        : "Starting Codex"
+                    : attempt?.status === "Running"
+                      ? "Codex running"
+                      : label(w.status);
+            const elapsed = runDuration(
+                attempt?.startedAt ?? attempt?.claimedAt ?? attempt?.queuedAt,
+                new Date().toISOString(),
+            );
+            content = `<div class="progress-title">${icon("activity")} ${e(phase)}${elapsed ? ` · ${e(elapsed)}` : ""}</div>`;
+        }
         if (
             ![
                 WorkStatus.Completed,

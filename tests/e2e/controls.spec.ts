@@ -233,7 +233,7 @@ test("execution options preserve model and effort across refresh and stay out of
         "aria-label",
         "Options: GPT-6 Luna, reasoning effort: Low",
     );
-    await page.getByRole("button", { name: "Start work", exact: true }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect
         .poll(() =>
             commands.find(
@@ -285,10 +285,10 @@ test("saved Work uses its assigned Goblin with a single explicit start action", 
     await expect(page.locator(".work-composer .model-picker")).toHaveCount(0);
     await page.reload();
     await expect(
-        page.getByRole("button", { name: "Start work", exact: true }),
+        page.getByRole("button", { name: "Run", exact: true }),
     ).toBeEnabled();
     expect(commands).toEqual([]);
-    await page.getByRole("button", { name: "Start work", exact: true }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect
         .poll(() => commands)
         .toContainEqual(
@@ -309,14 +309,12 @@ test("disconnected Codex leads to connection setup and returns to Start work", a
     page,
 }) => {
     const commands = await setup(page, { availability: "Disconnected" });
-    await page
-        .getByPlaceholder("Add context to this work…")
-        .fill("Keep this draft");
+    await page.getByPlaceholder("Message Goblin…").fill("Keep this draft");
     await expect(
         page.getByText("Connect Codex so Goblin can start working."),
     ).toBeVisible();
     await expect(
-        page.getByRole("button", { name: "Start work", exact: true }),
+        page.getByRole("button", { name: "Run", exact: true }),
     ).toHaveCount(0);
     await page
         .getByRole("button", { name: "Connect Codex", exact: true })
@@ -338,11 +336,11 @@ test("disconnected Codex leads to connection setup and returns to Start work", a
     );
     await page.getByRole("button", { name: "Back to Work" }).click();
     await expect(
-        page.getByRole("button", { name: "Start work", exact: true }),
+        page.getByRole("button", { name: "Run", exact: true }),
     ).toBeEnabled();
-    await expect(
-        page.getByPlaceholder("Add context to this work…"),
-    ).toHaveValue("Keep this draft");
+    await expect(page.getByPlaceholder("Message Goblin…")).toHaveValue(
+        "Keep this draft",
+    );
     expect(commands).toEqual([]);
 });
 
@@ -352,7 +350,7 @@ test("repository setup validates locally and keeps the branch and Git identity t
     const commands = await setup(page);
     await page.locator("#github-repository-options > summary").click();
     const start = page.getByRole("button", {
-        name: "Use repository",
+        name: "Review Git scope",
         exact: true,
     });
     await start.click();
@@ -509,7 +507,7 @@ test("a waiting conversation can select an enabled repository with automatic def
         page.getByLabel("Git commit email (optional)"),
     ).not.toBeVisible();
     await page
-        .getByRole("button", { name: "Use repository", exact: true })
+        .getByRole("button", { name: "Review Git scope", exact: true })
         .click();
     await expect
         .poll(() => commands)

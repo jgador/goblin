@@ -101,6 +101,8 @@ export const WorkEventKind = {
     GitRepositoryDenied: "RepositoryDenied",
     GitRepositoryAuthorizationInvalidated: "RepositoryAuthorizationInvalidated",
     Renamed: "Renamed",
+    ReconciliationRequested: "ReconciliationRequested",
+    ReconciliationChecked: "ReconciliationChecked",
 } as const;
 export type WorkEventKind = (typeof WorkEventKind)[keyof typeof WorkEventKind];
 
@@ -112,6 +114,14 @@ export const GitRepositoryAuthorizationStatus = {
 } as const;
 export type GitRepositoryAuthorizationStatus =
     (typeof GitRepositoryAuthorizationStatus)[keyof typeof GitRepositoryAuthorizationStatus];
+
+export const GitAuthorizationSource = {
+    ExplicitApproval: "ExplicitApproval",
+    EnabledRepository: "EnabledRepository",
+    PreviousRun: "PreviousRun",
+} as const;
+export type GitAuthorizationSource =
+    (typeof GitAuthorizationSource)[keyof typeof GitAuthorizationSource];
 
 export const InspectionState = {
     Queued: "Queued",
@@ -148,6 +158,7 @@ export const WorkAction = {
     AuthorizeGitRepository: "AuthorizeRepository",
     DenyGitRepository: "DenyRepository",
     Rename: "Rename",
+    FollowUp: "FollowUp",
 } as const;
 export type WorkAction = (typeof WorkAction)[keyof typeof WorkAction];
 

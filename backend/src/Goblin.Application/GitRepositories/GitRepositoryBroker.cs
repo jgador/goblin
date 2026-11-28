@@ -130,7 +130,7 @@ public sealed class GitRepositoryBroker : IGitRepositoryBroker
         gitRepository.Grant.Authorize(work.Id, attempt.Id, gitRepository.GitRepository, gitRepository.GitRepository, gitRepository.Grant.Branch, GitRepositoryOperationKind.Fetch);
         long[] branchAttempts = [.. work.Attempts.Where(a => a.Target.GitRepository?.Grant is { } grant &&
             grant.GitRepositoryId == gitRepository.Grant.GitRepositoryId && grant.Branch == gitRepository.Grant.Branch).Select(a => a.Id)];
-        string? published = gitRepository.Grant.AllowPush ? await _operations.LastPublishedAsync(branchAttempts, token) : null;
+        string? published = gitRepository.Grant.PublishesChanges() ? await _operations.LastPublishedAsync(branchAttempts, token) : null;
         string directory = _uploads.DirectoryFor(attempt.Id);
         await _remote.PrepareAsync(gitRepository, directory, published, token);
         if (work.Workspace?.BaseCommitSha is null)

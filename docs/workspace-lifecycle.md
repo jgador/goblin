@@ -16,8 +16,8 @@ separate Work.
 
 Approving a result or cancelling Work queues deletion of its PVC after execution cleanup
 and any inspection session have stopped. Local workspace files are lost when the PVC
-is deleted. The Work record, attempts, results, and verified checkpoint metadata stay
-in PostgreSQL. The Sandbox identity remains suspended to fence delayed execution
+is deleted. Conversation, compact run outcomes, confirmed Git effects, and verified checkpoint
+metadata stay in PostgreSQL. The Sandbox identity remains suspended to fence delayed execution
 messages.
 
 Suspension stops the pod and keeps the Sandbox object and PVC. **The PVC is the
@@ -84,7 +84,14 @@ operator manages.
 
 ## Inspection
 
-The Work page has no inspection UI. The inspection API, available when
+Under a run's **Technical details**, **Read workspace diagnostics** reads a bounded
+set of sanitized worker phases, turn boundaries, and outcome codes from the Work PVC.
+It uses a temporary read-only inspection pod when compute is suspended, and can read
+earlier runs from the same claim. The diagnostic files contain timestamps and enumerated
+stages and failures. They never contain provider output or credentials. When Work closes,
+the compact run summary stays visible and its workspace diagnostics become unavailable.
+
+The inspection API, available when
 `GOBLIN_EXECUTION_NAMESPACE` is set, lists verified Git checkpoints and inspection
 sessions. A session starts a separate `inspect-<session-id>` pod that mounts the Work
 PVC read-only with private temporary storage. The inspected attempt must be the last one

@@ -4,6 +4,28 @@ namespace Goblin.Core.Work;
 
 public sealed partial class WorkItem
 {
+    public void RequestReconciliation(DateTimeOffset now)
+    {
+        ExecutionAttempt? attempt = CurrentAttempt;
+        Require(attempt is not null && (attempt.CleanupPending ||
+            attempt.Status is AttemptStatus.Uncertain or AttemptStatus.CancellationRequested), WorkRule.ReconciliationRequired);
+        Record(WorkEventKind.ReconciliationRequested, now, attempt!.Id);
+    }
+
+    public void RecordReconciliationCheck(long attemptId, DateTimeOffset now)
+    {
+        ExecutionAttempt attempt = RequireCurrent(attemptId);
+        if (_history.FindLast(x => x.AttemptId == attemptId && x.Kind is
+            WorkEventKind.ReconciliationRequested or WorkEventKind.ReconciliationChecked)?.Kind != WorkEventKind.ReconciliationRequested) return;
+        string outcome = attempt.Status is AttemptStatus.Uncertain or AttemptStatus.CancellationRequested
+            ? "The execution or Git operation is still unresolved."
+            : attempt.CleanupFailed ? "Workspace cleanup still needs attention."
+            : attempt.Status == AttemptStatus.Failed ? "The run stopped. Its failure is confirmed."
+            : attempt.CleanupPending ? "The outcome is saved. Workspace cleanup is pending."
+            : "The check is complete.";
+        Record(WorkEventKind.ReconciliationChecked, now, attemptId, text: outcome);
+    }
+
     // Commit cleanup intent with the outcome, before removing runtime evidence
     // or credentials. A failed cleanup blocks replacement execution and approval.
     public void RequireCleanup(long attemptId, long ownerId, DateTimeOffset now)

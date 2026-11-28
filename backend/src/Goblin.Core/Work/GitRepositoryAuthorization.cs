@@ -22,6 +22,13 @@ public enum GitRepositoryAuthorizationStatus
     Invalidated
 }
 
+public enum GitAuthorizationSource
+{
+    ExplicitApproval,
+    EnabledRepository,
+    PreviousRun
+}
+
 public sealed record GitRepositoryAuthorization
 {
     public GitRepositoryAuthorization(long id, ExecutionTarget target, DateTimeOffset requestedAt)
@@ -51,6 +58,9 @@ public sealed partial class WorkItem
         Require(CurrentAttempt?.CleanupPending != true, WorkRule.ReconciliationRequired);
         Require(target.GitRepository?.Grant is not null, WorkRule.InvalidValue);
         ValidateNewAttempt(id, target);
+        if (Workspace is { } workspace)
+            Require(_attempts.Find(x => x.Id == workspace.AttemptId)?.Target.GitRepository?.Grant?.BaseBranch ==
+                target.GitRepository!.Grant!.BaseBranch, WorkRule.OwnershipMismatch);
         target.GitRepository!.Grant!.Authorize(Id, id, target.GitRepository.GitRepository, target.GitRepository.GitRepository, target.GitRepository.Grant.Branch, GitRepositoryOperationKind.Fetch);
         Require(CurrentAttempt?.Status != AttemptStatus.Failed || retry, WorkRule.InvalidTransition);
         if (retry)

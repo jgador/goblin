@@ -238,6 +238,20 @@ internal sealed class ChatGptTools
         string feedback, CancellationToken token) => ApplyAsync(new(Id(commandId), Id(workId), WorkAction.RequestChanges)
         { ExpectedVersion = expectedVersion, AttemptId = Id(attemptId), Text = feedback }, token);
 
+    [McpServerTool(Name = "goblin_follow_up_work", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true,
+        UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
+    [McpMeta("securitySchemes", JsonValue = OAuth)]
+    [Description("Send a follow-up to the result under review. Use its attempt ID, the latest Work version, and a reserved command ID. Follow-ups keep local Git scope unless the user chooses and separately approves broader access.")]
+    public Task<CallToolResult> FollowUpAsync(string commandId, string workId, long expectedVersion, string attemptId,
+        string feedback, CancellationToken token, ChatGptDeliveryInput? delivery = null) => ApplyAsync(
+        new(Id(commandId), Id(workId), WorkAction.FollowUp)
+        {
+            ExpectedVersion = expectedVersion,
+            AttemptId = Id(attemptId),
+            Text = feedback,
+            Delivery = delivery?.ToCore()
+        }, token);
+
     [McpServerTool(Name = "goblin_approve_work_result", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
     [McpMeta("securitySchemes", JsonValue = OAuth)]
@@ -287,7 +301,7 @@ internal sealed class ChatGptTools
     [McpServerTool(Name = "goblin_authorize_work_repository", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true,
         UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
     [McpMeta("securitySchemes", JsonValue = OAuth)]
-    [Description("Authorize the pending repository operation shown by goblin_get_work, including its repository, branch, push, and pull request settings. Use that authorization ID, the latest Work version, and a reserved command ID.")]
+    [Description("Use only after the user explicitly approves the pending repository scope shown by goblin_get_work, including its repository, branch, push, and pull request settings. Use that authorization ID, the latest Work version, and a reserved command ID.")]
     public Task<CallToolResult> AuthorizeRepositoryAsync(string commandId, string workId, long expectedVersion,
         string authorizationId, CancellationToken token) => ApplyAsync(new(Id(commandId), Id(workId), WorkAction.AuthorizeGitRepository)
         { ExpectedVersion = expectedVersion, AuthorizationId = Id(authorizationId) }, token);

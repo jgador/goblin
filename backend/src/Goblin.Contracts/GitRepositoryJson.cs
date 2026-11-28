@@ -22,12 +22,12 @@ public static class GitRepositoryJson
         options.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false));
         options.TypeInfoResolver = (options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver()).WithAddedModifier(info =>
         {
-            string? optional = info.Type == typeof(GitRepositoryChange) ? nameof(GitRepositoryChange.RequestedBy)
-                : info.Type == typeof(WorkWorkspace) ? nameof(WorkWorkspace.BaseCommitSha)
-                : info.Type == typeof(GitRepositoryGrant) ? nameof(GitRepositoryGrant.AttemptId) : null;
-            if (optional is not null)
+            string[] optional = info.Type == typeof(GitRepositoryChange) ? [nameof(GitRepositoryChange.RequestedBy)]
+                : info.Type == typeof(WorkWorkspace) ? [nameof(WorkWorkspace.BaseCommitSha)]
+                : info.Type == typeof(GitRepositoryGrant) ? [nameof(GitRepositoryGrant.AttemptId), nameof(GitRepositoryGrant.AuthorizationSource)] : [];
+            foreach (string field in optional)
                 foreach (JsonPropertyInfo property in info.Properties)
-                    if (property.Name == options.PropertyNamingPolicy.ConvertName(optional)) property.ShouldSerialize = (_, value) => value is not null;
+                    if (property.Name == options.PropertyNamingPolicy.ConvertName(field)) property.ShouldSerialize = (_, value) => value is not null;
         });
         return options;
     }

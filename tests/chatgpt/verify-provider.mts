@@ -260,6 +260,7 @@ try {
                 "goblin_execute_work",
                 "goblin_answer_work_question",
                 "goblin_request_work_changes",
+                "goblin_follow_up_work",
                 "goblin_approve_work_result",
                 "goblin_cancel_work",
                 "goblin_reconcile_work",

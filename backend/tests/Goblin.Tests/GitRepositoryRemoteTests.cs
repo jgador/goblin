@@ -49,7 +49,8 @@ public sealed class GitRepositoryRemoteTests
                 Branch = "goblin/work-1",
                 AttemptId = 2,
                 AllowPush = true,
-                AllowPullRequest = true
+                AllowPullRequest = true,
+                AuthorizationSource = GitAuthorizationSource.ExplicitApproval
             });
             await remote.PrepareAsync(gitRepository, broker, null, default);
             await Git(root, "clone", "--branch", "goblin/work-1", Path.Combine(broker, "input.bundle"), sandbox);

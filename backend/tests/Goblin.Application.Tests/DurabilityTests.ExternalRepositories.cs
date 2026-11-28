@@ -55,10 +55,11 @@ public sealed partial class DurabilityTests
         Assert.Equal("owner", repository.GitAuthorName);
         Assert.Equal("42+owner@users.noreply.github.com", repository.GitAuthorEmail);
         Assert.Equal("slack:T123/U456", repository.RequestedBy);
-        Assert.Equal("develop", repository.Grant!.BaseBranch);
+        Assert.Equal("main", repository.Grant!.BaseBranch);
         Assert.Equal($"goblin/work-{work.Work.Id}", repository.Grant.Branch);
-        Assert.True(repository.Grant.AllowPush);
-        Assert.True(repository.Grant.AllowPullRequest);
+        Assert.False(repository.Grant.AllowPush);
+        Assert.False(repository.Grant.AllowPullRequest);
+        Assert.Equal(GitAuthorizationSource.EnabledRepository, repository.Grant.AuthorizationSource);
         Assert.Equal(1, fixture.Runtime.Starts[attempt.Id]);
         await fixture.RestartAsync();
         Assert.Equal(repository, (await fixture.Get(work.Work.Id)).Work.Attempts[0].Target.GitRepository);

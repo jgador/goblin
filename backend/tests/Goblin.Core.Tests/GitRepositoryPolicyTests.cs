@@ -18,7 +18,8 @@ public sealed class GitRepositoryPolicyTests
         Branch = "goblin/work-10",
         AttemptId = 20,
         AllowPush = true,
-        AllowPullRequest = true
+        AllowPullRequest = true,
+        AuthorizationSource = GitAuthorizationSource.ExplicitApproval
     };
 
     [Theory]

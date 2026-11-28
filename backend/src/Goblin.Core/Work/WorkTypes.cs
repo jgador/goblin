@@ -84,7 +84,9 @@ public enum WorkEventKind
     GitRepositoryAuthorized,
     GitRepositoryDenied,
     GitRepositoryAuthorizationInvalidated,
-    Renamed
+    Renamed,
+    ReconciliationRequested,
+    ReconciliationChecked
 }
 
 public enum WorkRule
@@ -222,19 +224,21 @@ public sealed record GitRepositoryGrant
     public int PolicyVersion { get; init; } = 3;
     public bool AllowPush { get; init; }
     public bool AllowPullRequest { get; init; }
+    public GitAuthorizationSource? AuthorizationSource { get; init; }
 
     public static string WorkBranch(long workId) => FormattableString.Invariant($"goblin/work-{workId}");
 
     public bool HasSupportedPolicy() => PolicyVersion == 3;
 
-    public bool PublishesChanges() => HasSupportedPolicy() && AllowPush;
+    public bool PublishesChanges() => HasSupportedPolicy() && AllowPush &&
+        AuthorizationSource == GitAuthorizationSource.ExplicitApproval;
 
     public bool AllowsOperation(GitRepositoryOperationKind operation) =>
         Enum.IsDefined(operation) && HasSupportedPolicy() &&
         operation switch
         {
-            GitRepositoryOperationKind.Publish => AllowPush,
-            GitRepositoryOperationKind.PullRequest => AllowPush && AllowPullRequest,
+            GitRepositoryOperationKind.Publish => PublishesChanges(),
+            GitRepositoryOperationKind.PullRequest => PublishesChanges() && AllowPullRequest,
             _ => true
         };
 

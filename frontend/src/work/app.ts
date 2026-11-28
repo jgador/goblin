@@ -29,7 +29,7 @@ import type {
     Work,
 } from "./contracts.js";
 import { ComposerDrafts } from "./drafts.js";
-import type { DraftMode, DraftSnapshot } from "./drafts.js";
+import type { DraftSnapshot } from "./drafts.js";
 import { ModelCatalogs } from "./model-catalog.js";
 import {
     ModelSelections,
@@ -47,7 +47,11 @@ import {
     repositoryApprovalKey,
     RepositoryDrafts,
 } from "./repository-setup.js";
-import { reviewableResult } from "./surface.js";
+import {
+    reviewableResult,
+    type RunDiagnostic,
+    type RunDiagnostics,
+} from "./surface.js";
 import { canGenerateWorkTitle, WorkspaceController } from "./workspace.js";
 import { WorkspaceDom } from "./workspace-dom.js";
 import { renderSearch, renderWorkspace } from "./workspace-view.js";
@@ -58,6 +62,7 @@ const workspace = new WorkspaceController(() =>
 const navigation = new WorkspaceNavigation();
 const drafts = new ComposerDrafts();
 const repositoryDrafts = new RepositoryDrafts();
+const runDiagnostics = new Map<string, RunDiagnostics>();
 const root = document.querySelector<HTMLDivElement>("#app")!;
 const searchDialog =
     document.querySelector<HTMLDialogElement>("#workspace-search")!;
@@ -129,7 +134,6 @@ let modelPickerOpen = false,
     modelListOpen = false;
 let authenticated = false,
     error = "";
-let reviewAttempt: string | undefined;
 let titleEdit:
     { workId: string; original: string | null; value: string } | undefined;
 let activeRefresh: Promise<void> | undefined;
@@ -213,6 +217,7 @@ function modelPayload(w: Work): ModelSelectionPayload {
 function modelCanSubmit(w: Work) {
     if (workConnection(w)?.availability !== ConnectionAvailability.Available)
         return false;
+    if (reviewableResult(w)) return true;
     const choice = modelSelection(w);
     const source = workspace.state.connections.find(
         (c) => c.id === choice.connectionId,
@@ -256,6 +261,7 @@ function api<T>(path: string, body?: unknown) {
 }
 
 function forgetWorkspace() {
+    runDiagnostics.clear();
     workChanges.setWork();
     workspace.reset();
     activeRefresh = undefined;
@@ -265,7 +271,6 @@ function forgetWorkspace() {
     drafts.clear();
     repositoryDrafts.clear();
     pendingContext = undefined;
-    reviewAttempt = undefined;
     titleEdit = undefined;
     listStatus = "all";
     closeSearch(false);
@@ -399,7 +404,7 @@ async function send(
         ? {
               origin: navigation.context,
               draft: consumesDraft
-                  ? drafts.capture(navigation.context, composerDraftMode())
+                  ? drafts.capture(navigation.context)
                   : undefined,
           }
         : (pendingContext ??
@@ -433,12 +438,6 @@ async function send(
                 titleEdit = undefined;
                 renamed = true;
             }
-            if (
-                saved.path === "/api/work/commands" &&
-                saved.body.action === WorkAction.RequestChanges &&
-                saved.body.attemptId === reviewAttempt
-            )
-                reviewAttempt = undefined;
             if (
                 saved.path === "/api/work/commands" &&
                 saved.body.action === WorkAction.Create
@@ -509,7 +508,6 @@ function navigate(
     if (leavingSettings) settings.reset();
     closeSearch(false);
     navigation.navigate(next, id, historyMode);
-    reviewAttempt = undefined;
     titleEdit = undefined;
     activityOpen = false;
     modelPickerOpen = false;
@@ -696,10 +694,6 @@ searchInput.addEventListener("keydown", (event) => {
     options[next].scrollIntoView({ block: "nearest" });
 });
 
-function composerDraftMode(): DraftMode {
-    return reviewAttempt ? `review:${reviewAttempt}` : "message";
-}
-
 function render(preserveMounted = false, forceSelect = false) {
     const { context, view, settingsSection } = navigation;
     if (context !== dom.context) {
@@ -714,20 +708,25 @@ function render(preserveMounted = false, forceSelect = false) {
         work.attempts.some((entry) => entry.target.repository?.grant)
             ? work.id
             : undefined;
-    const changesCheckpointId = changesWorkId
-        ? work?.attempts
-              .map(
-                  ({ checkpointId, priorTurns }) =>
-                      checkpointId ??
-                      priorTurns?.findLast((turn) => turn.checkpointId)
-                          ?.checkpointId,
-              )
-              .findLast((id) => id !== undefined)
+    const checkpointFor = (run: Work["attempts"][number]) =>
+        run.checkpointId ??
+        run.priorTurns?.findLast((turn) => turn.checkpointId)?.checkpointId;
+    const savedRun = changesWorkId
+        ? work?.attempts.findLast(checkpointFor)
         : undefined;
+    const latestRun = work?.attempts.at(-1);
     const review = reviewableResult(work);
-    workChanges.setWork(changesWorkId, changesCheckpointId, !!review);
-    if (review?.attemptId !== reviewAttempt) reviewAttempt = undefined;
-    const draft = drafts.get(context, composerDraftMode());
+    workChanges.setWork(
+        changesWorkId,
+        savedRun && checkpointFor(savedRun),
+        !!review,
+        work?.attempts.map((run) => run.id),
+        savedRun?.id,
+        !!latestRun?.target.repository &&
+            latestRun !== savedRun &&
+            ["Failed", "Uncertain"].includes(latestRun.status),
+    );
+    const draft = drafts.get(context);
     const pending = submission.pending;
     const submissionState = {
         sending: commandActive,
@@ -785,7 +784,6 @@ function render(preserveMounted = false, forceSelect = false) {
                 refreshInterval,
                 refreshIntervals,
                 draft,
-                changing: !!reviewAttempt,
                 authenticated,
                 sessionChecked,
                 sessionFailures,
@@ -794,6 +792,7 @@ function render(preserveMounted = false, forceSelect = false) {
                 submission: submissionState,
                 titleEdit,
                 canExecute: !!work && modelCanSubmit(work),
+                diagnostics: runDiagnostics,
                 model: choice && {
                     choice,
                     ...modelCatalogs.get(choice.connectionId),
@@ -1119,10 +1118,6 @@ document.addEventListener("click", async (event) => {
         return;
     }
     if (action === "clarify-request") {
-        reviewAttempt = undefined;
-        if (!drafts.get(navigation.context))
-            drafts.set(navigation.context, "I'd like to clarify my request: ");
-        render();
         document.getElementById("reply")?.focus();
         return;
     }
@@ -1140,13 +1135,20 @@ document.addEventListener("click", async (event) => {
                     disclosure.parentElement?.closest("details") ?? null;
             }
             output.scrollIntoView({ block: "nearest" });
-            output.querySelector("summary")?.focus({ preventScroll: true });
+            (output.querySelector("summary") ?? output).focus({
+                preventScroll: true,
+            });
         }
         return;
     }
-    if (action === "view-changes") {
-        if (workChanges.isOpen || workChanges.isPreviewing) closeChanges();
+    if (action === "view-changes" || action === "open-saved-changes") {
+        if (
+            action === "view-changes" &&
+            (workChanges.isOpen || workChanges.isPreviewing)
+        )
+            closeChanges();
         else {
+            activityOpen = false;
             void workChanges.openPreview();
             render(false, true);
             workChanges.focus();
@@ -1193,15 +1195,23 @@ document.addEventListener("click", async (event) => {
     if (action === "select-work") navigate("work", target.dataset.id!);
 
     const work = current()?.work;
-    if (action === "changes") {
-        const result = reviewableResult(work);
-        if (!result) return;
-        const cancelling = !!reviewAttempt;
-        reviewAttempt = cancelling ? undefined : result.attemptId;
+    if (action === "run-diagnostics" && work && target.dataset.id) {
+        const run = target.dataset.id;
+        if (runDiagnostics.get(run) === "loading") return;
+        const session = workspace.signal;
+        runDiagnostics.set(run, "loading");
         render();
-        root.querySelector<HTMLElement>(
-            cancelling ? '.review-decision [data-action="changes"]' : "#reply",
-        )?.focus();
+        try {
+            const details = await api<RunDiagnostic[]>(
+                `/api/work/${encodeURIComponent(work.id)}/runs/${encodeURIComponent(run)}/diagnostics`,
+                {},
+            );
+            if (!session.aborted) runDiagnostics.set(run, details);
+        } catch {
+            if (!session.aborted) runDiagnostics.set(run, "unavailable");
+        } finally {
+            if (!session.aborted) render();
+        }
         return;
     }
     if (action === "execute" && work)
@@ -1296,15 +1306,36 @@ document.addEventListener("submit", async (event) => {
             )?.focus();
             return;
         }
-        await command(
-            isRepositoryHandoff(work)
-                ? { action: WorkAction.PrepareGitRepository, ...payload }
-                : {
-                      action: WorkAction.Execute,
-                      ...payload,
-                      ...modelPayload(work),
-                  },
-        );
+        const result = reviewableResult(work);
+        const feedback = drafts.get(navigation.context).trim();
+        if (result && !feedback) {
+            root.querySelector<HTMLTextAreaElement>("#reply")?.focus();
+            return;
+        }
+        if (isRepositoryHandoff(work))
+            await command({
+                action: WorkAction.PrepareGitRepository,
+                ...payload,
+            });
+        else if (result)
+            await command(
+                {
+                    action: WorkAction.FollowUp,
+                    text: feedback,
+                    attemptId: result.attemptId,
+                    ...payload,
+                },
+                true,
+            );
+        else
+            await command({
+                action:
+                    work.attention?.reason === AttentionReason.Failure
+                        ? WorkAction.Retry
+                        : WorkAction.Execute,
+                ...payload,
+                ...modelPayload(work),
+            });
         return;
     }
     const data = new FormData(form);
@@ -1331,24 +1362,23 @@ document.addEventListener("submit", async (event) => {
         await send(() => commands.append(conversationId, text), true);
     } else if (kind === "work") {
         const work = current()?.work;
-        if (
-            reviewAttempt &&
-            reviewableResult(work)?.attemptId !== reviewAttempt
-        ) {
-            render();
-            return;
-        }
+        const result = reviewableResult(work);
+        const needsAnswer =
+            work?.attention?.reason === AttentionReason.InputRequired;
         await command(
-            {
-                action: reviewAttempt
-                    ? WorkAction.RequestChanges
-                    : work?.attention?.reason === AttentionReason.InputRequired
-                      ? WorkAction.Answer
-                      : WorkAction.AddContext,
-                text,
-                attemptId: work?.attempts.at(-1)?.id,
-                decisionId: work?.decisions.at(-1)?.id,
-            },
+            result && work
+                ? {
+                      action: WorkAction.FollowUp,
+                      text,
+                      attemptId: result.attemptId,
+                  }
+                : needsAnswer
+                  ? {
+                        action: WorkAction.Answer,
+                        text,
+                        decisionId: work?.decisions.at(-1)?.id,
+                    }
+                  : { action: WorkAction.AddContext, text },
             true,
         );
     }
@@ -1409,7 +1439,7 @@ document.addEventListener("input", (event) => {
         event.target.id === "reply" &&
         root.contains(event.target)
     ) {
-        drafts.set(navigation.context, event.target.value, composerDraftMode());
+        drafts.set(navigation.context, event.target.value);
         const send =
             event.target.form?.querySelector<HTMLButtonElement>(".send");
         if (send)

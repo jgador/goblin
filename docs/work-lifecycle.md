@@ -30,7 +30,8 @@ default agent. The description can be a change request or a question.
 A failed title request keeps the draft available to retry.
 The **Codex** button shows the current status and links to connection settings.
 When Codex is disconnected, **Connect Codex** below the composer opens its setup page.
-**Start work** begins execution from the Ready item. Use **Add repository** to
+**Run** starts execution from the Ready item. Repository execution shows its Git scope
+before the first run. Use **Add repository** to
 select a repository from the Ready item. In **New chat**, **Save message** saves a
 message in an untracked conversation. **Track this work** creates Work from it.
 **Track this work**, the ChatGPT plugin, and authorized Slack requests also use Codex
@@ -40,24 +41,27 @@ See [Slack](slack-integration.md).
 Choose **Rename work** beside the title to edit it. **Enter** saves and **Escape**
 cancels. Renaming works with Codex disconnected. Open **Description** to read the
 original request. Goblin posts questions and proposed results in the Work conversation.
-The review area offers **Approve & complete** and **Request changes**. The composer
-keeps separate drafts for context and review feedback. **Saved outputs** contains
-results and artifacts, and **Execution details** contains progress and attempt
-records. **Add note** saves local context to closed Work.
+Select **Approve & complete** to finish review or use **Send message** to run a
+follow-up with the previous run's model selection. The same composer resumes a run
+waiting for an answer and saves context for the next run in other open states.
+Messages on closed Work are saved as notes.
+**Saved outputs** links to results in the conversation. **Activity** and **Execution
+details** show run outcomes, Git effects, and links to the prompts and results.
 
 Approving or cancelling repository Work schedules deletion of its local workspace
 files. Open Work keeps its workspace for retries and revisions.
 
 The recovery panel shows the last failure and current Codex status, with access
-to the **Activity timeline**. Use **Retry work** or **Reconcile execution** when
-available. Repository setup uses a
-[saved authorization preview](git-repository-intent.md). Reading or expanding
-content never submits a command. Execution details preserve agent, runtime, requested and reported
-model, branch, and environment provenance.
+to the **Activity timeline**. Use **Check run outcome** while the outcome is uncertain.
+**Retry** becomes available after the failure and cleanup are confirmed. Repository
+setup uses a [saved authorization preview](git-repository-intent.md). Expanding a run is
+read-only. **Read workspace diagnostics** opens a temporary read-only inspection when
+the repository volume is retained and compute is released.
+Execution details preserve requested and reported model evidence.
 
 For repository-backed Work, **Review changes** opens the saved patch when one is
-available. During result review, find it alongside the approval and feedback
-actions. In other active states, the toolbar’s **Changes** button toggles the
+available. During result review, find it alongside the conversation. Changes identifies the run that
+saved the displayed checkpoint and whether the latest run saved one. In other active states, the toolbar’s **Changes** button toggles the
 preview. The diff opens beside the conversation on wide screens or across the Work area
 on narrow screens. When the panes are side by side, drag their divider or focus it and
 use the arrow keys to resize Changes. Your browser remembers the width across Work
@@ -112,8 +116,8 @@ Successful runtime execution never completes Work.
 | Attention reason | Next step |
 | --- | --- |
 | `InputRequired` | `Answer` the current decision. A paused (`Waiting`) attempt queues its next runtime turn; otherwise Work returns to `Ready`. Repository choices and delivery changes still follow the authorization rules. |
-| `GitRepositoryRequired` (wire: `RepositoryRequired`) | `PrepareRepository`, then `AuthorizeRepository` or `DenyRepository` the saved preview. Enabled repositories start directly. |
-| `ResultReview` | `Approve` (Work becomes `Completed`) or `RequestChanges` (Work returns to `Ready`). |
+| `GitRepositoryRequired` (wire: `RepositoryRequired`) | `PrepareRepository`, then `AuthorizeRepository` or `DenyRepository` the saved preview. |
+| `ResultReview` | `Approve` completes Work. `FollowUp` saves feedback and queues the next run or presents its Git scope for approval. |
 | `Failure` | `Retry` (new attempt) or `Cancel`. |
 | `UncertainExecution` | `Reconcile`, or `Cancel` and wait for confirmation. Retry is rejected until the stop is confirmed. |
 | `CleanupRequired` | `Reconcile` the failed cleanup. The outcome stays saved. |

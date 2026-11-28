@@ -4,6 +4,58 @@ using Goblin.Core.Work;
 
 namespace Goblin.Web.Http.Contracts;
 
+public sealed class RunDiagnostic
+{
+    [JsonConstructor]
+    public RunDiagnostic() { }
+
+    [JsonPropertyName("turn")]
+    public int Turn { get; init; }
+
+    [JsonPropertyName("allocation")]
+    public int Allocation { get; init; }
+
+    [JsonPropertyName("finishedAt")]
+    public DateTimeOffset FinishedAt { get; init; }
+
+    [JsonPropertyName("outcome")]
+    public Goblin.Contracts.Runtime.ObservationKind Outcome { get; init; }
+
+    [JsonPropertyName("failure")]
+    public FailureKind? Failure { get; init; }
+
+    [JsonPropertyName("phases")]
+    public RunPhase[] Phases { get; init; } = [];
+
+    public static RunDiagnostic From(Goblin.Execution.WorkspaceRunDiagnostic value) => new()
+    {
+        Turn = value.Turn,
+        Allocation = value.Allocation,
+        FinishedAt = value.FinishedAt,
+        Outcome = value.Outcome,
+        Failure = value.Failure,
+        Phases = Array.ConvertAll(value.Phases, RunPhase.From)
+    };
+}
+
+public sealed class RunPhase
+{
+    [JsonConstructor]
+    public RunPhase() { }
+
+    [JsonPropertyName("stage")]
+    public Goblin.Execution.WorkspaceRunStage Stage { get; init; }
+
+    [JsonPropertyName("startedAt")]
+    public DateTimeOffset StartedAt { get; init; }
+
+    public static RunPhase From(Goblin.Execution.WorkspaceRunPhase value) => new()
+    {
+        Stage = value.Stage,
+        StartedAt = value.StartedAt
+    };
+}
+
 public sealed class WorkPatchView
 {
     [JsonConstructor]

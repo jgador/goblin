@@ -195,10 +195,18 @@
     "repository",
     "requestedBy"
   ],
+  "RepositoryEffect": [
+    "attemptId",
+    "commit",
+    "operation",
+    "state",
+    "url"
+  ],
   "RepositoryGrant": [
     "accountId",
     "allowPullRequest",
     "allowPush",
+    "authorizationSource",
     "baseBranch",
     "branch",
     "connectionId",
@@ -221,6 +229,18 @@
     "percent",
     "total",
     "used"
+  ],
+  "RunDiagnostic": [
+    "allocation",
+    "failure",
+    "finishedAt",
+    "outcome",
+    "phases",
+    "turn"
+  ],
+  "RunPhase": [
+    "stage",
+    "startedAt"
   ],
   "RuntimeCapabilities": [
     "cancellation",
@@ -347,6 +367,11 @@
     "id",
     "text"
   ],
+  "WorkPatchView": [
+    "baseCommitSha",
+    "checkpoint",
+    "patch"
+  ],
   "WorkRepositoryRequest": [
     "repositories",
     "target"
@@ -365,6 +390,7 @@
     "attention",
     "decisions",
     "description",
+    "gitEffects",
     "history",
     "id",
     "messages",
@@ -375,6 +401,19 @@
     "status",
     "title",
     "workspace"
+  ],
+  "WorkView": [
+    "createdAt",
+    "updatedAt",
+    "version",
+    "work"
+  ],
+  "WorkWorkspace": [
+    "attemptId",
+    "environmentReference",
+    "repository",
+    "turnNumber",
+    "workspaceNumber"
   ],
   "WorkspaceCheckpoint": [
     "attemptId",
@@ -394,23 +433,5 @@
     "checkpoints",
     "sessions",
     "terminalAvailable"
-  ],
-  "WorkView": [
-    "createdAt",
-    "updatedAt",
-    "version",
-    "work"
-  ],
-  "WorkPatchView": [
-    "baseCommitSha",
-    "checkpoint",
-    "patch"
-  ],
-  "WorkWorkspace": [
-    "attemptId",
-    "environmentReference",
-    "repository",
-    "turnNumber",
-    "workspaceNumber"
   ]
 }
