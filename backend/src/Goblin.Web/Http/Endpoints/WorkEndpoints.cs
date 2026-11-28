@@ -24,11 +24,12 @@ internal static class WorkEndpoints
         app.MapGet("/api/agents", AgentsAsync);
     }
 
-    private static async Task<IResult> ListAsync(WorkStore store, GitRepositoryOperationStore operations, GitHubStore gitHub, CancellationToken token)
+    private static async Task<IResult> ListAsync(long? projectId, WorkStore store, GitRepositoryOperationStore operations, GitHubStore gitHub, CancellationToken token)
     {
-        WorkView[] views = await store.ListAsync(token);
+        if (projectId <= 0) throw new ApplicationFailure("project_unavailable");
+        WorkView[] views = await store.ListAsync(token, projectId);
         ILookup<long, GitRepositoryEffect> effects = (await operations.EffectsAsync([.. views.Select(x => x.Work.Id)], token)).ToLookup(x => x.WorkId);
-        string[] catalog = views.Any(view => CanSuggestRepository(view.Work)) ? await RepositoryNamesAsync(gitHub, token) : [];
+        string[] catalog = views.Any(CanSuggestRepository) ? await RepositoryNamesAsync(gitHub, token) : [];
         return WorkResponse.Json(Array.ConvertAll(views, view => WithRepositoryDetails(view, effects[view.Work.Id], catalog)));
     }
 
@@ -38,6 +39,9 @@ internal static class WorkEndpoints
     private static async Task<IResult> ApplyAsync(HttpContext context, WorkStore store, GitRepositoryOperationStore operations, GitHubStore gitHub)
     {
         Api.WorkCommand command = ApiRequest.Body<Api.WorkCommand>(context, ContractJson.Options);
+        if (command.GitRepository is not null || command.Delivery is not null || command.AuthorizationId is not null ||
+            command.Action is WorkAction.PrepareGitRepository or WorkAction.AuthorizeGitRepository or WorkAction.DenyGitRepository)
+            throw new ApplicationFailure("project_required");
         // Once accepted, the command has an independent transaction and
         // execution lifecycle. RequestAborted is deliberately not passed.
         WorkView view = await store.ApplyAsync(command.ToApplication());
@@ -47,20 +51,20 @@ internal static class WorkEndpoints
     private static async Task<IResult> WithRepositoryDetailsAsync(WorkView view, GitRepositoryOperationStore operations, GitHubStore gitHub, CancellationToken token)
     {
         GitRepositoryEffect[] effects = await operations.EffectsAsync([view.Work.Id], token);
-        string[] catalog = CanSuggestRepository(view.Work) ? await RepositoryNamesAsync(gitHub, token) : [];
+        string[] catalog = CanSuggestRepository(view) ? await RepositoryNamesAsync(gitHub, token) : [];
         return WorkResponse.Json(WithRepositoryDetails(view, effects, catalog));
     }
 
     private static Api.WorkView WithRepositoryDetails(WorkView view, IEnumerable<GitRepositoryEffect> effects, string[] catalog)
     {
-        string[] candidates = CanSuggestRepository(view.Work) ? GitRepositoryReferences.Find(view.Work, catalog) : [];
+        string[] candidates = CanSuggestRepository(view) ? GitRepositoryReferences.Find(view.Work, catalog) : [];
         return Api.WorkView.WithRepositoryDetails(view, [.. effects.Select(Api.GitRepositoryEffect.From)],
             candidates.Length > 0 ? candidates : null);
     }
 
-    private static bool CanSuggestRepository(WorkSnapshot work) =>
-        (work.Status == WorkStatus.Ready || work.Attention?.Reason == AttentionReason.Failure) &&
-        work.Attempts.All(attempt => attempt.Target.GitRepository is null);
+    private static bool CanSuggestRepository(WorkView view) =>
+        view.ProjectId is null && (view.Work.Status == WorkStatus.Ready || view.Work.Attention?.Reason == AttentionReason.Failure) &&
+        view.Work.Attempts.All(attempt => attempt.Target.GitRepository is null);
 
     private static async Task<string[]> RepositoryNamesAsync(GitHubStore gitHub, CancellationToken token) =>
         [.. (await gitHub.GitRepositoriesAsync(token)).Select(repository => repository.Name)];

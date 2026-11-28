@@ -29,6 +29,36 @@
         <div id="global-search-results" role="listbox" aria-label="Search results" hidden></div>
       </div>
     </dialog>
+    <dialog id="project-dialog" class="project-dialog" aria-labelledby="project-dialog-title">
+      <form id="project-form">
+        <header class="project-dialog-header">
+          <h2 id="project-dialog-title"></h2>
+          <button type="button" class="icon-button" id="close-project" aria-label="Close"></button>
+        </header>
+        <div class="project-dialog-body">
+          <label id="project-field-label" for="project-field"></label>
+          <div class="project-field">
+            <span id="project-field-icon" aria-hidden="true"></span>
+            <input id="project-field" class="field-control" maxlength="200" autocomplete="off"
+                   autocapitalize="none" spellcheck="false" aria-describedby="project-field-help" autofocus>
+          </div>
+          <p id="project-field-help" class="project-dialog-hint"></p>
+          <p id="project-error" class="field-error" role="alert"></p>
+          <div id="project-repository-picker" hidden>
+            <p id="project-repository-status" class="project-dialog-hint" role="status"></p>
+            <div id="project-repository-results" hidden>
+              <h3 id="project-repositories-title">Repositories</h3>
+              <ul id="project-repositories" aria-labelledby="project-repositories-title"></ul>
+            </div>
+          </div>
+        </div>
+        <footer class="project-dialog-actions">
+          <button type="button" class="secondary" id="cancel-project">Cancel</button>
+          <button type="submit" class="primary" id="save-project"></button>
+          <span id="project-save-status" class="sr-only" role="status"></span>
+        </footer>
+      </form>
+    </dialog>
     <div id="toast" role="status" aria-live="polite"></div>
     <noscript>Goblin needs JavaScript to open your workspace.</noscript>
   </body>

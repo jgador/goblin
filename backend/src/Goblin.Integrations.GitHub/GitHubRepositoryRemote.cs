@@ -114,35 +114,47 @@ public sealed class GitHubRepositoryRemote : IGitRepositoryRemote
             return new(commit, "https://github.com/" + gitRepository.GitRepository + "/tree/" + gitRepository.Grant.Branch);
         }
         if (operation != GitRepositoryOperationKind.PullRequest || !File.Exists(Path.Combine(directory, "published-head"))) throw new GitHubFailure();
-        if ((await File.ReadAllTextAsync(Path.Combine(directory, "published-head"), token)).Trim() != commit) throw new GitHubFailure();
-        string? existing = await PullRequestAsync(gitRepository, token);
+        if ((await File.ReadAllTextAsync(Path.Combine(directory, "published-head"), token)).Trim() != commit ||
+            !await RemoteHeadMatchesAsync(gitRepository, directory, commit, token)) throw new GitHubFailure();
+        string? existing = await FindDraftAsync(gitRepository, commit, token);
         if (existing is not null) return new(commit, existing);
         GitHubPullRequestResponse result = JsonSerializer.Deserialize<GitHubPullRequestResponse>(await _commands.RunCliAsync(["api", "--method", "POST", "repos/" + gitRepository.GitRepository + "/pulls",
             "-f", "head=" + gitRepository.Grant!.Branch, "-f", "base=" + gitRepository.Grant.BaseBranch,
             "-f", "title=Goblin " + gitRepository.Grant.Branch, "-f", "body=Changes prepared by Goblin. Review this branch before merging.", "-F", "draft=true"], token)) ?? throw new GitHubFailure();
-        return new(commit, result.HtmlUrl);
+        string url = DraftUrl(result, commit) ?? throw new GitHubFailure();
+        if (!await RemoteHeadMatchesAsync(gitRepository, directory, commit, token)) throw new GitHubFailure();
+        return new(commit, url);
     }
 
     public async Task<GitRepositoryOperationResult?> ReconcileAsync(GitRepositoryChange gitRepository, string directory, GitRepositoryOperationKind operation, string commit, CancellationToken token)
     {
         if (!Enum.IsDefined(operation)) throw new GitHubFailure();
         if (operation is GitRepositoryOperationKind.Fetch or GitRepositoryOperationKind.Checkpoint) return null;
+        if (!await RemoteHeadMatchesAsync(gitRepository, directory, commit, token)) return null;
         if (operation == GitRepositoryOperationKind.PullRequest)
         {
-            string? pr = await PullRequestAsync(gitRepository, token);
+            string? pr = await FindDraftAsync(gitRepository, commit, token);
             return pr is null ? null : new(commit, pr);
         }
-        string result = await _commands.RunGitAsync(GitDirectory(directory), ["ls-remote", "--refs", "--", _url(gitRepository), "refs/heads/" + gitRepository.Grant!.Branch], token);
-        if (result.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() != commit) return null;
         await File.WriteAllTextAsync(Path.Combine(directory, "published-head"), commit, token);
-        return new(commit, "https://github.com/" + gitRepository.GitRepository + "/tree/" + gitRepository.Grant.Branch);
+        return new(commit, "https://github.com/" + gitRepository.GitRepository + "/tree/" + gitRepository.Grant!.Branch);
     }
 
-    private async Task<string?> PullRequestAsync(GitRepositoryChange gitRepository, CancellationToken token)
+    private async Task<bool> RemoteHeadMatchesAsync(GitRepositoryChange repository, string directory, string commit, CancellationToken token)
+    {
+        string result = await _commands.RunGitAsync(GitDirectory(directory),
+            ["ls-remote", "--refs", "--", _url(repository), "refs/heads/" + repository.Grant!.Branch], token);
+        return result.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() == commit;
+    }
+
+    private async Task<string?> FindDraftAsync(GitRepositoryChange gitRepository, string commit, CancellationToken token)
     {
         string owner = gitRepository.GitRepository.Split('/')[0];
-        GitHubPullRequestResponse[] result = JsonSerializer.Deserialize<GitHubPullRequestResponse[]>(await _commands.RunCliAsync(["api", "repos/" + gitRepository.GitRepository + "/pulls?state=all&head=" +
+        GitHubPullRequestResponse[] result = JsonSerializer.Deserialize<GitHubPullRequestResponse[]>(await _commands.RunCliAsync(["api", "repos/" + gitRepository.GitRepository + "/pulls?state=open&head=" +
             Uri.EscapeDataString(owner + ":" + gitRepository.Grant!.Branch) + "&base=" + Uri.EscapeDataString(gitRepository.Grant.BaseBranch)], token)) ?? throw new GitHubFailure();
-        return result.Select(x => x.HtmlUrl).FirstOrDefault();
+        return result.Select(x => DraftUrl(x, commit)).FirstOrDefault(url => url is not null);
     }
+
+    private static string? DraftUrl(GitHubPullRequestResponse pullRequest, string commit) =>
+        pullRequest is { State: "open", Draft: true } && pullRequest.Head?.Sha == commit ? pullRequest.HtmlUrl : null;
 }

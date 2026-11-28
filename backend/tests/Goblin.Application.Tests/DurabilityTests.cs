@@ -1754,7 +1754,7 @@ public sealed partial class DurabilityTests
         public Task PrepareAsync(GitRepositoryChange gitRepository, string directory, string? publishedCommit, CancellationToken token)
         {
             if (publishedCommit is not null) CheckpointPreparations++;
-            Directory.CreateDirectory(directory);
+            Directory.CreateDirectory(Path.Combine(directory, "repository.git"));
             return Task.CompletedTask;
         }
 
@@ -1909,6 +1909,7 @@ public sealed partial class DurabilityTests
         public TitleGenerator Titles { get; } = new();
         public GitRepositoryRemote Remote { get; } = new();
         public InspectionRuntime Inspection { get; } = new();
+        public PublicationSource Publication { get; } = new();
         public IHost Host { get; private set; } = null!;
 
         public static async Task<Fixture> CreateAsync(IGitRepositoryCatalog? catalog = null, PersistentSandboxTests.ControlPlane? sandbox = null)
@@ -1960,6 +1961,7 @@ public sealed partial class DurabilityTests
             builder.Services.AddSingleton<WorkspaceCheckpoints>();
             builder.Services.AddSingleton<IWorkspaceCheckpoints>(services => services.GetRequiredService<WorkspaceCheckpoints>());
             builder.Services.AddSingleton<IInspectionHost>(Inspection);
+            builder.Services.AddSingleton<IWorkspaceCheckpointSource>(Publication);
             builder.Services.AddSingleton<InspectionCoordinator>();
             builder.Services.AddSingleton<IGitRepositoryRemote>(Remote);
             builder.Services.AddSingleton(new GitRepositoryBrokerOptions(Path.Combine(_directory, "repositories")));

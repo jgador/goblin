@@ -85,7 +85,7 @@ public sealed partial class WorkItem
         GitRepositoryRequest = new(target, [target.GitRepository!.GitRepository]);
         Status = WorkStatus.NeedsAttention;
         Attention = new(AttentionReason.GitRepositoryRequired);
-        Record(WorkEventKind.GitRepositoryRequested, now, text: "Review repository access and Git actions before authorizing this Work.");
+        Record(WorkEventKind.GitRepositoryRequested, now, text: "Repository access prepared for this Work.");
         if (CurrentAttempt is { Status: AttemptStatus.Waiting, Target.GitRepository: not null, ReleaseWorkspace: false, OwnerId: { } owner } attempt)
         {
             attempt.ReleaseWorkspace = true;

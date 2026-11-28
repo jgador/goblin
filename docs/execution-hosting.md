@@ -11,8 +11,8 @@ PVC, turns, and Git checkpoints are in [workspace lifecycle](workspace-lifecycle
 A text question runs in a separate local worker process with tools disabled. It gets no
 Sandbox and no database credentials, and answers from the supplied Work context.
 
-Repository execution needs a repository enabled in Settings, or one enabled through a
-saved authorization preview in the Work conversation. Each attempt records the GitHub
+Repository execution uses the enabled repository from the Work's project. Work started
+outside a project can select one when it needs repository access. Each attempt records the GitHub
 account and connection generation, repository ID, base branch, policy version, and
 branch `goblin/work-<work-id>`. Each grant also binds the specific attempt ID. The agent's Git author name and email are
 separate from the connected GitHub account. The first repository allocation for a Work
@@ -22,13 +22,16 @@ Work identity; see [storage ownership](architecture.md#resource-and-storage-owne
 
 The sandbox receives repository content as a Git bundle plus an attempt capability. It
 never receives the GitHub token. The repository broker in the controller checks each
-operation against the saved attempt and handles Git objects in its own bare repository;
-agent Git configuration and hooks never enter it. `goblin-github publish` pushes to the
-assigned branch only. `goblin-github pull-request` opens a draft PR; later pushes update
-it. `goblin-github fetch` refreshes the sandbox's origin branches. At the end of a turn
-the worker publishes only when push is approved; otherwise the broker verifies a local
-Git checkpoint without publishing. Merging, auto-merge, other branches, tags, and
-repository administration are not available.
+operation against the saved attempt and handles Git objects in its own bare repository.
+`goblin-github fetch` refreshes the sandbox's origin branches. The broker verifies the
+local Git checkpoint at the end of a turn. Approved publication pushes to the assigned
+Work branch and can open a draft pull request. Later approved pushes update that branch.
+
+For project Work, the worker saves a local checkpoint. When the owner publishes from
+review, the controller verifies the current result and opens a temporary read-only
+workspace reader after the Work pod stops. It checks the bundle's commit against the
+checkpoint before granting the broker authority for that write. The reader holds a
+sandbox slot, and pending publication prevents changing or closing the Work.
 
 Publication commands are saved with Wolverine dispatch intent, and a repeated command ID
 cannot publish again. External processes and complete operations have enforced time

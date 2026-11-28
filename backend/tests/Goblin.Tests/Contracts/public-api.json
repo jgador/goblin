@@ -55,6 +55,7 @@
   "ConversationCommand": [
     "conversationId",
     "messageId",
+    "projectId",
     "text",
     "workId"
   ],
@@ -87,7 +88,8 @@
     "defaultBranch",
     "enabled",
     "id",
-    "name"
+    "name",
+    "projectBaseBranch"
   ],
   "ErrorView": [
     "code",
@@ -197,6 +199,7 @@
   ],
   "RepositoryEffect": [
     "attemptId",
+    "checkpointId",
     "commit",
     "operation",
     "state",
@@ -338,12 +341,15 @@
     "agentId",
     "attemptId",
     "authorizationId",
+    "checkpointId",
     "commandId",
     "decisionId",
     "delivery",
     "expectedVersion",
     "model",
     "modelSelectionProvided",
+    "openDraftPullRequest",
+    "projectId",
     "reasoningEffort",
     "repository",
     "text",
@@ -410,6 +416,7 @@
   ],
   "WorkView": [
     "createdAt",
+    "projectId",
     "updatedAt",
     "version",
     "work"

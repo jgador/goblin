@@ -67,8 +67,24 @@ public sealed class EnabledGitRepository
     [JsonPropertyName("enabled")]
     public bool Enabled { get; init; }
 
+    [JsonPropertyName("projectBaseBranch")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProjectBaseBranch { get; init; }
+
     public static EnabledGitRepository From(Goblin.Application.Work.EnabledGitRepository value) =>
-        new(value.Id, value.Name, value.DefaultBranch, value.Enabled);
+        new(value.Id, value.Name, value.DefaultBranch, value.Enabled) { ProjectBaseBranch = value.ProjectBaseBranch };
+}
+
+internal sealed class AddProjectRequest
+{
+    [JsonPropertyName("repository")]
+    public string? Repository { get; init; }
+}
+
+internal sealed class ProjectSettingsRequest
+{
+    [JsonPropertyName("baseBranch")]
+    public string? BaseBranch { get; init; }
 }
 
 public sealed class GitRepositoryAccount

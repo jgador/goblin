@@ -86,7 +86,10 @@ public enum WorkEventKind
     GitRepositoryAuthorizationInvalidated,
     Renamed,
     ReconciliationRequested,
-    ReconciliationChecked
+    ReconciliationChecked,
+    CheckpointPublicationRequested,
+    CheckpointPublicationFailed,
+    CheckpointPublicationUncertain
 }
 
 public enum WorkRule

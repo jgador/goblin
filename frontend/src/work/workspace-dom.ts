@@ -1,10 +1,8 @@
 import { ChangesLayout } from "./changes-layout.js";
 import type { WorkspaceContext } from "./navigation.js";
-import type { RepositoryDrafts } from "./repository-setup.js";
 
 type RenderOptions = {
     context: WorkspaceContext;
-    approvalKey: string;
     authenticated: boolean;
     preserveMounted: boolean;
     forceSelect: boolean;
@@ -25,10 +23,7 @@ export class WorkspaceDom {
     private dragging = false;
     private readonly changesLayout: ChangesLayout;
 
-    constructor(
-        private readonly root: HTMLElement,
-        private readonly repositoryDrafts: RepositoryDrafts,
-    ) {
+    constructor(private readonly root: HTMLElement) {
         this.changesLayout = new ChangesLayout(root);
         root.addEventListener("pointerdown", (event) => {
             if (
@@ -97,7 +92,6 @@ export class WorkspaceDom {
         const { changesPanel, changesPreview, changesReviewEntry } = options;
         const {
             context,
-            approvalKey,
             authenticated,
             preserveMounted,
             forceSelect,
@@ -122,11 +116,6 @@ export class WorkspaceDom {
             context === "board" &&
             !!root.querySelector(".board-workspace");
         const activeSelect = active?.closest("select");
-        const previousApproval =
-            root.querySelector<HTMLElement>("#github-repository-options")
-                ?.dataset.approval ?? "";
-        const gitHubAuthorizationChanged =
-            sameContext && approvalKey !== previousApproval;
         // Inbox refreshes leave the Status picker mounted while updating the results.
         // Other pickers defer the render so polling cannot interrupt their interaction.
         if (
@@ -136,31 +125,9 @@ export class WorkspaceDom {
             sameContext &&
             authenticated &&
             !options.sending &&
-            !forceSelect &&
-            !gitHubAuthorizationChanged
+            !forceSelect
         )
             return false;
-        if (
-            authenticated &&
-            this.renderedContext?.startsWith("work:") &&
-            root.querySelector(".work-setup")
-        )
-            this.repositoryDrafts.remember(this.renderedContext, {
-                approval: previousApproval,
-                values: Array.from(
-                    root.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
-                        ".work-setup input:not([readonly]),.work-setup select",
-                    ),
-                ).map((x) => [x.id, x.value]),
-                open:
-                    root.querySelector<HTMLDetailsElement>(
-                        "#github-repository-options",
-                    )?.open ?? false,
-                advancedOpen:
-                    root.querySelector<HTMLDetailsElement>(
-                        "#github-repository-advanced",
-                    )?.open ?? false,
-            });
         const preserved = sameContext
             ? Array.from(
                   root.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
@@ -170,10 +137,6 @@ export class WorkspaceDom {
                   .filter(
                       (x) =>
                           !(x instanceof HTMLInputElement && x.readOnly) &&
-                          !(
-                              gitHubAuthorizationChanged &&
-                              x.closest('[data-form="github-repository"]')
-                          ) &&
                           ![
                               "work-model",
                               "work-effort",
@@ -189,13 +152,7 @@ export class WorkspaceDom {
                   root.querySelectorAll<HTMLDetailsElement>("details[id]"),
               )
                   .filter(
-                      (x) =>
-                          (x.open || x.classList.contains("latest-result")) &&
-                          !(
-                              gitHubAuthorizationChanged &&
-                              (x.id === "github-repository-options" ||
-                                  x.id === "github-repository-advanced")
-                          ),
+                      (x) => x.open || x.classList.contains("latest-result"),
                   )
                   .map((x) => [x.id, x.open] as const)
             : [];
@@ -237,8 +194,13 @@ export class WorkspaceDom {
             settings?.detach();
             root.innerHTML = html;
             settings?.attach();
-            if (changesPanel)
-                root.querySelector("#work-changes-host")!.append(changesPanel);
+            if (changesPanel) {
+                const host = root.querySelector("#work-changes-host")!;
+                changesPanel
+                    .querySelector(".work-changes-footer")!
+                    .replaceChildren(...host.children);
+                host.append(changesPanel);
+            }
             this.changesLayout.attach(changesPanel);
             if (changesPreview)
                 root.querySelector("#work-changes-preview-host")!.append(
@@ -261,25 +223,6 @@ export class WorkspaceDom {
             ) as HTMLDetailsElement | null;
             if (detail) detail.open = open;
         }
-        const setup = this.repositoryDrafts.restore(context, approvalKey);
-        for (const [id, value] of setup?.values ?? []) {
-            const field = document.getElementById(id) as
-                HTMLInputElement | HTMLSelectElement | null;
-            if (field && !(field instanceof HTMLInputElement && field.readOnly))
-                field.value = value;
-        }
-        const gitHubRepositoryOptions = root.querySelector<HTMLDetailsElement>(
-            "#github-repository-options",
-        );
-        if (gitHubRepositoryOptions && setup?.open)
-            gitHubRepositoryOptions.open = true;
-        const advancedRepositoryOptions =
-            root.querySelector<HTMLDetailsElement>(
-                "#github-repository-advanced",
-            );
-        if (advancedRepositoryOptions && setup?.advancedOpen)
-            advancedRepositoryOptions.open = true;
-        this.repositoryDrafts.showErrors(root, context);
         if (focus?.id && sameContext && document.activeElement !== focus) {
             const replacement = document.getElementById(focus.id) as
                 HTMLInputElement | HTMLTextAreaElement | null;

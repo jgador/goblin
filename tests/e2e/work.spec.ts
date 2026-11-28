@@ -66,7 +66,10 @@ test.describe("durable Work", () => {
             ).ok(),
         ).toBe(true);
         await refreshWorkspace(page);
-        await create(page, "Inspect the sample checkout (Git scope fixture)");
+        await create(
+            page,
+            "Inspect https://github.com/owner/repo (Git scope fixture)",
+        );
         const id = new URL(page.url()).searchParams.get("item");
         const work = async () =>
             (await (await page.request.get(`/api/work/${id}`)).json()).work;
@@ -83,38 +86,13 @@ test.describe("durable Work", () => {
         await expect(
             page.getByText("Saved as context", { exact: true }),
         ).toBeVisible();
-        await page.getByText("Add repository", { exact: true }).click();
-        await page.getByLabel("Repository", { exact: true }).fill("owner/repo");
-        await page.getByRole("button", { name: "Review Git scope" }).click();
-        const scope = page.getByRole("region", {
-            name: "GitHub authorization",
-        });
-        await expect(scope).toContainText("owner/repo");
-        await expect(scope).toContainText("main");
-        await expect(scope).toContainText(`goblin/work-${id}`);
-        await expect(scope).toContainText(
-            "Keep changes in this Work without pushing.",
+        await expect(page.getByLabel("Project", { exact: true })).toHaveValue(
+            "22",
         );
         expect((await work()).attempts).toHaveLength(0);
-        await page.getByRole("button", { name: "Activity timeline" }).click();
-        const scopeActivity = page.getByRole("dialog", {
-            name: "Activity timeline",
-        });
-        await scopeActivity
-            .getByText("Git scope awaiting approval", { exact: true })
-            .click();
-        await scopeActivity
-            .getByRole("button", { name: "View Git scope", exact: true })
-            .click();
-        await expect(scope).toBeFocused();
-        await scope
-            .getByRole("button", { name: "Approve & run", exact: true })
-            .click();
+        await page.getByRole("button", { name: "Run in project" }).click();
         const review = page.getByRole("button", { name: "Approve & complete" });
         await expect(review).toBeVisible({ timeout: 15_000 });
-        await expect(
-            page.locator(".work-composer .repository-scope"),
-        ).toContainText("Keep changes local");
         await composer.fill(
             forbidden + " Include the short SHA in the answer.",
         );
@@ -128,7 +106,6 @@ test.describe("durable Work", () => {
             page.getByText("Run 2 · No checkpoint saved"),
         ).toBeVisible();
         const retry = page.getByRole("region", { name: "Current status" });
-        await expect(retry).toContainText("Keep changes local");
         await retry.getByRole("button", { name: "Retry", exact: true }).click();
         await expect(
             page.getByRole("heading", { name: "Needs your input" }),
@@ -145,7 +122,7 @@ test.describe("durable Work", () => {
                     attempt.target.repository.grant,
             ),
         ).toMatchObject(
-            ["ExplicitApproval", "PreviousRun", "PreviousRun"].map(
+            ["EnabledRepository", "PreviousRun", "PreviousRun"].map(
                 (authorizationSource) => ({
                     authorizationSource,
                     baseBranch: "main",
@@ -160,29 +137,12 @@ test.describe("durable Work", () => {
         );
         expect(local.gitEffects).toEqual([]);
 
-        await composer.fill("Prepare a draft after I approve Git scope.");
-        await page.getByText("Change Git scope", { exact: true }).click();
-        await page
-            .getByText("Branch, delivery, and commit identity", { exact: true })
-            .click();
-        await page.getByLabel("Git actions").selectOption("pr");
-        await page.getByRole("button", { name: "Review Git scope" }).click();
-        await expect(scope).toContainText("Push changes to the work branch.");
-        await expect(scope).toContainText("Open a draft pull request.");
-        expect((await work()).attempts).toHaveLength(3);
-        expect(await operations()).toEqual(
-            Array(4).fill("inspect-local-bundle"),
-        );
-        await scope
-            .getByRole("button", { name: "Approve & run", exact: true })
-            .click();
+        await composer.fill("Check the result again and keep changes local.");
+        await send.click();
         await expect(review).toBeVisible({ timeout: 15_000 });
-        expect(await operations()).toEqual([
-            ...Array(5).fill("inspect-local-bundle"),
-            "publish",
-            "inspect-local-bundle",
-            "pull-request",
-        ]);
+        await expect
+            .poll(operations, { timeout: 15_000 })
+            .toEqual(Array(5).fill("inspect-local-bundle"));
         await page.getByRole("button", { name: "Activity timeline" }).click();
         for (const heading of [
             "Run 1 · First run · Succeeded",
@@ -198,11 +158,6 @@ test.describe("durable Work", () => {
         const activity = page.getByRole("dialog", {
             name: "Activity timeline",
         });
-        await expect(
-            activity
-                .locator("summary")
-                .filter({ hasText: "Run 4 · Follow-up" }),
-        ).toContainText("Git scope changed");
         await activity
             .getByText("Run 1 · First run · Succeeded", { exact: true })
             .click();
@@ -248,80 +203,28 @@ test.describe("durable Work", () => {
             );
             const ready = page.getByRole("region", { name: "Current status" });
             if (fromConversation) {
-                await expect(ready).toContainText(
-                    "Codex starts without a repository.",
-                );
-            } else {
-                await expect(ready).toContainText("Detected repository");
-                await expect(ready).toContainText("owner/repo");
-                await expect(ready).toContainText("main");
-                await expect(ready).toContainText(
-                    "Keep changes local · approval required",
-                );
-                await expect(
-                    ready.getByRole("button", { name: "Run", exact: true }),
-                ).toHaveCount(0);
-            }
-            await ready
-                .getByRole("button", {
-                    name: fromConversation ? "Run" : "Review Git scope",
-                    exact: true,
-                })
-                .click();
-            if (fromConversation)
+                await ready
+                    .getByRole("button", { name: "Run", exact: true })
+                    .click();
                 await expect(
                     page.getByRole("heading", {
                         name: "Repository access needed",
                     }),
-                ).toBeVisible();
-            else
-                await expect(
-                    page.getByRole("region", { name: "GitHub authorization" }),
-                ).toBeVisible();
+                ).toBeVisible({ timeout: 15_000 });
+            }
             await expect(
-                page.getByRole("button", { name: "Resend command" }),
-            ).toHaveCount(0);
+                ready.getByRole("button", { name: "Run in project" }),
+            ).toBeVisible();
             const id = new URL(page.url()).searchParams.get("item");
-            await expect
-                .poll(
-                    async () =>
-                        (
-                            await (
-                                await page.request.get(`/api/work/${id}`)
-                            ).json()
-                        ).work.attempts.length,
-                )
-                .toBe(fromConversation ? 1 : 0);
             const before = (
                 await (await page.request.get(`/api/work/${id}`)).json()
             ).work;
             expect(before.attempts).toHaveLength(fromConversation ? 1 : 0);
             await page.reload();
-            if (fromConversation) {
-                await expect(
-                    page.getByRole("heading", {
-                        name: "Repository access needed",
-                    }),
-                ).toBeVisible();
-                await page
-                    .getByLabel("Repository", { exact: true })
-                    .fill("owner/repo");
-                await page
-                    .getByRole("button", {
-                        name: "Review Git scope",
-                        exact: true,
-                    })
-                    .click();
-            }
-            const scope = page.getByRole("region", {
-                name: "GitHub authorization",
-            });
-            await expect(scope).toContainText(
-                "Keep changes in this Work without pushing",
-            );
-            await scope
-                .getByRole("button", { name: "Approve & run", exact: true })
-                .click();
+            await page
+                .getByLabel("Project", { exact: true })
+                .selectOption("22");
+            await page.getByRole("button", { name: "Run in project" }).click();
             await expect
                 .poll(
                     async () =>

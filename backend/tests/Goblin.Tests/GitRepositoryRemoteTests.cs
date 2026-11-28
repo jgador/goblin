@@ -34,7 +34,18 @@ public sealed class GitRepositoryRemoteTests
             var account = new GitRepositoryAccount("generation", "42", "owner");
             await File.WriteAllTextAsync(Path.Combine(profile, "active", "account.json"), JsonSerializer.Serialize(account, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
             string cli = Path.Combine(root, "fake-gh");
-            await File.WriteAllTextAsync(cli, "#!/bin/sh\nif [ \"$2\" = user ]; then printf '{\"id\":42,\"login\":\"owner\"}'; else printf '{\"id\":22,\"full_name\":\"owner/repo\",\"default_branch\":\"main\",\"permissions\":{\"push\":true}}'; fi\n");
+            await File.WriteAllTextAsync(cli, """
+                #!/bin/sh
+                case "$2" in
+                    user) printf '{"id":42,"login":"owner"}';;
+                    repos/owner/repo) printf '{"id":22,"full_name":"owner/repo","default_branch":"main","permissions":{"push":true}}';;
+                    repos/owner/repo/pulls?state=open*) cat "$GH_CONFIG_DIR/draft-list.json";;
+                    --method)
+                        [ "$3" = POST ] && [ "$4" = repos/owner/repo/pulls ] && [ "${14}" = draft=true ] || exit 1
+                        cat "$GH_CONFIG_DIR/draft-created.json";;
+                    *) exit 1;;
+                esac
+                """);
             File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             using var github = new GitHubConnection(profile, cli);
             var remote = new GitHubRepositoryRemote(github, origin);
@@ -78,6 +89,20 @@ public sealed class GitRepositoryRemoteTests
             Assert.Equal(changed, await Git(origin, "rev-parse", "goblin/work-1"));
             Assert.False(File.Exists(Path.Combine(root, "hook-ran")));
             Assert.NotNull(await remote.ReconcileAsync(gitRepository, broker, GitRepositoryOperationKind.Publish, commit, default));
+            string draftList = Path.Combine(profile, "active", "draft-list.json");
+            const string draftUrl = "https://github.com/owner/repo/pull/2";
+            await File.WriteAllTextAsync(draftList, $$$"""
+                [{"html_url":"https://github.com/owner/repo/pull/1","state":"closed","draft":true,"head":{"sha":"{{{commit}}}"}},
+                 {"html_url":"https://github.com/owner/repo/pull/1","state":"open","draft":true,"head":{"sha":"{{{initial}}}"}}]
+                """);
+            Assert.Null(await remote.ReconcileAsync(gitRepository, broker, GitRepositoryOperationKind.PullRequest, commit, default));
+            string draft = $$$"""
+                {"html_url":"{{{draftUrl}}}","state":"open","draft":true,"head":{"sha":"{{{commit}}}"}}
+                """;
+            await File.WriteAllTextAsync(Path.Combine(profile, "active", "draft-created.json"), draft);
+            Assert.Equal(draftUrl, (await remote.ExecuteAsync(gitRepository, broker, GitRepositoryOperationKind.PullRequest, commit, default)).Url);
+            await File.WriteAllTextAsync(draftList, "[" + draft + "]");
+            Assert.Equal(draftUrl, (await remote.ReconcileAsync(gitRepository, broker, GitRepositoryOperationKind.PullRequest, commit, default))?.Url);
             // A resumed published attempt needs its confirmed remote head for the next lease.
             Directory.Delete(broker, true);
             await remote.PrepareAsync(gitRepository, broker, commit, default);

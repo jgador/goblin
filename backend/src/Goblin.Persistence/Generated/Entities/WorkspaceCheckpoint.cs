@@ -43,6 +43,9 @@ public partial class WorkspaceCheckpoint
     public virtual ExecutionAttempt Attempt { get; set; } = null!;
 
     [InverseProperty("Checkpoint")]
+    public virtual ICollection<GitRepositoryOperation> GitRepositoryOperations { get; set; } = [];
+
+    [InverseProperty("Checkpoint")]
     public virtual ICollection<GitRepositorySetupMemory> GitRepositorySetupMemories { get; set; } = [];
 
     [ForeignKey("WorkId")]

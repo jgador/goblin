@@ -24,6 +24,7 @@ internal sealed class ChatGptWorkOverview
     public string? Title { get; init; }
     public required WorkStatus Status { get; init; }
     public string? AgentId { get; init; }
+    public string? ProjectId { get; init; }
     public Api.WorkAttention? Attention { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
     public required DateTimeOffset UpdatedAt { get; init; }
@@ -42,6 +43,7 @@ internal sealed class ChatGptWorkOverview
             Title = work.Title,
             Status = work.Status,
             AgentId = work.AgentId is long agent ? Id(agent) : null,
+            ProjectId = view.ProjectId is long project ? Id(project) : null,
             Attention = work.Attention is null ? null : Api.WorkAttention.From(work.Attention),
             CreatedAt = view.CreatedAt,
             UpdatedAt = view.UpdatedAt,
@@ -72,6 +74,18 @@ internal sealed class ChatGptWorkOverview
     }
 
     internal static string Id(long id) => id.ToString(CultureInfo.InvariantCulture);
+}
+
+internal sealed class ChatGptProjects
+{
+    public required ChatGptProject[] Projects { get; init; }
+}
+
+internal sealed class ChatGptProject
+{
+    public required string ProjectId { get; init; }
+    public required string Repository { get; init; }
+    public required string BaseBranch { get; init; }
 }
 
 internal sealed class ChatGptRepositoryRequest

@@ -620,6 +620,12 @@ const technicalEvents = new Map<WorkEventKind, string>([
     [WorkEventKind.InputRequested, "Input requested"],
     [WorkEventKind.InputProvided, "Answer received"],
     [WorkEventKind.WorkspaceSaved, "Checkpoint recorded"],
+    [WorkEventKind.CheckpointPublicationRequested, "Publication requested"],
+    [WorkEventKind.CheckpointPublicationFailed, "Publication failed"],
+    [
+        WorkEventKind.CheckpointPublicationUncertain,
+        "Publication outcome unconfirmed",
+    ],
     [WorkEventKind.ResultProposed, "Result saved"],
     [WorkEventKind.CleanupRequired, "Cleanup scheduled"],
     [WorkEventKind.CleanupCompleted, "Cleanup completed"],
@@ -788,11 +794,11 @@ export function renderActivity(w?: Work) {
             const exactTime = e(timestamp(h.occurredAt));
             const title =
                 h === pendingScope
-                    ? "Git scope awaiting approval"
+                    ? "Repository access needed"
                     : significantEvents.get(h.kind);
             const context =
                 h === pendingScope
-                    ? focusLink("git-scope-approval", "View Git scope")
+                    ? focusLink("work-project", "Choose project")
                     : h.kind === WorkEventKind.ContextAdded
                       ? focusLink("message-" + h.sequence, "View message")
                       : `<p><time datetime="${at}">${exactTime}</time></p>`;

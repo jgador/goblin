@@ -113,13 +113,18 @@ public sealed class GitRepositoryEffect
     [JsonPropertyName("url")]
     public string? Url { get; init; }
 
+    [JsonPropertyName("checkpointId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? CheckpointId { get; init; }
+
     public static GitRepositoryEffect From(Goblin.Application.GitRepositories.GitRepositoryEffect value) => new()
     {
         AttemptId = value.AttemptId,
         Operation = value.Operation,
         State = value.State,
         Commit = value.Commit,
-        Url = value.Url
+        Url = value.Url,
+        CheckpointId = value.CheckpointId
     };
 }
 

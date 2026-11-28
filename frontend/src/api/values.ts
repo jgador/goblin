@@ -103,6 +103,9 @@ export const WorkEventKind = {
     Renamed: "Renamed",
     ReconciliationRequested: "ReconciliationRequested",
     ReconciliationChecked: "ReconciliationChecked",
+    CheckpointPublicationRequested: "CheckpointPublicationRequested",
+    CheckpointPublicationFailed: "CheckpointPublicationFailed",
+    CheckpointPublicationUncertain: "CheckpointPublicationUncertain",
 } as const;
 export type WorkEventKind = (typeof WorkEventKind)[keyof typeof WorkEventKind];
 
@@ -159,6 +162,10 @@ export const WorkAction = {
     DenyGitRepository: "DenyRepository",
     Rename: "Rename",
     FollowUp: "FollowUp",
+    CreateAndRun: "CreateAndRun",
+    RunInProject: "RunInProject",
+    PublishCheckpoint: "PublishCheckpoint",
+    ReconcilePublication: "ReconcilePublication",
 } as const;
 export type WorkAction = (typeof WorkAction)[keyof typeof WorkAction];
 

@@ -70,7 +70,6 @@ internal sealed class StaticAssets
             ("/work/model-selection.js", "work/model-selection.js", "text/javascript; charset=utf-8"),
             ("/work/navigation.js", "work/navigation.js", "text/javascript; charset=utf-8"),
             ("/work/presentation.js", "work/presentation.js", "text/javascript; charset=utf-8"),
-            ("/work/repository-setup.js", "work/repository-setup.js", "text/javascript; charset=utf-8"),
             ("/work/surface.js", "work/surface.js", "text/javascript; charset=utf-8"),
             ("/work/workspace-dom.js", "work/workspace-dom.js", "text/javascript; charset=utf-8"),
             ("/work/workspace-view.js", "work/workspace-view.js", "text/javascript; charset=utf-8"),

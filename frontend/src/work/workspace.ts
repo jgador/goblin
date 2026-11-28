@@ -53,6 +53,7 @@ export class WorkspaceController {
     private readonly reads = new ReadScope();
     private snapshot = emptyWorkspace;
     private checkingConnections = false;
+    private repositoryRevision = 0;
 
     constructor(private readonly onUnauthorized: () => void) {}
 
@@ -79,6 +80,19 @@ export class WorkspaceController {
                 if (!session.aborted) this.onUnauthorized();
             },
         });
+    }
+
+    saveRepository(repository: GitRepositoryInfo) {
+        this.repositoryRevision++;
+        this.snapshot = {
+            ...this.snapshot,
+            repositories: [
+                ...this.snapshot.repositories.filter(
+                    (item) => item.id !== repository.id,
+                ),
+                repository,
+            ].sort((left, right) => left.name.localeCompare(right.name)),
+        };
     }
 
     async refreshWork() {
@@ -117,6 +131,7 @@ export class WorkspaceController {
         if (this.checkingConnections) return;
         this.checkingConnections = true;
         const session = this.signal;
+        const revision = this.repositoryRevision;
         const [runtime, repositories] = await Promise.allSettled([
             this.request<Connection[]>("/api/connections"),
             this.request<GitRepositoryInfo[]>("/api/github/repositories"),
@@ -134,7 +149,8 @@ export class WorkspaceController {
             ...previous,
             connections,
             repositories:
-                repositories.status === "fulfilled"
+                repositories.status === "fulfilled" &&
+                revision === this.repositoryRevision
                     ? repositories.value
                     : previous.repositories,
             connectionsLoaded: true,

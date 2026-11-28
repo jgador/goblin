@@ -269,8 +269,9 @@ public sealed partial class ExternalConversationStore
                 // A concurrent authorization change can require fresh title preparation.
                 if (title is null || candidate.Body != message.Body) return null;
                 long workId = await IdentitySequence.NextAsync(db, IdentityKind.Work, token);
+                long? projectId = await WorkStore.DiscoverEnabledProjectAsync(db, message.Body, token);
                 view = await _work.ApplyConversationCommandAsync(db, outbox,
-                    WorkCommands.Create(await IdentitySequence.NextAsync(db, IdentityKind.Command, token), workId, message.Body), token, title);
+                    WorkCommands.Create(await IdentitySequence.NextAsync(db, IdentityKind.Command, token), workId, message.Body, projectId), token, title);
                 conversation = new()
                 {
                     Id = await IdentitySequence.NextAsync(db, IdentityKind.Conversation, token),

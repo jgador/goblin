@@ -56,11 +56,15 @@ Failures, uncertain execution, cancellation, and retry follow
 ## Files and Git checkpoints
 
 At the end of a turn the worker stops the runtime, checks that no other processes run,
-and commits all repository changes. When push is approved it publishes through the
-GitHub broker; otherwise the controller verifies the commit from a Git bundle without
-publishing. `workspace_checkpoint` stores Work, attempt, turn, workspace number,
+and commits all repository changes. The controller verifies the local commit from a Git
+bundle. `workspace_checkpoint` stores Work, attempt, turn, workspace number,
 repository, branch, commit SHA, and time; it holds no file data. The checkpoint also
 anchors verified repository setup memory.
+
+For project Work, publishing is a separate owner action in result review. A temporary
+inspection pod mounts the retained PVC read-only and streams a Git bundle to the
+controller. The broker verifies the checkpoint SHA before the push. Pending publication
+keeps the PVC available and prevents a new attempt from changing it.
 
 Before releasing compute, the controller compares the starting commit recorded on the
 Work with the verified checkpoint and saves a standard `git format-patch` export under

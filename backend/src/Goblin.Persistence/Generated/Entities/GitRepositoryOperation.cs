@@ -37,7 +37,20 @@ public partial class GitRepositoryOperation
     [Column("updated_at")]
     public DateTime UpdatedAt { get; set; }
 
+    [Column("checkpoint_id")]
+    public long? CheckpointId { get; set; }
+
+    [Column("inspection_id")]
+    public long? InspectionId { get; set; }
+
+    [Column("open_draft")]
+    public bool OpenDraft { get; set; }
+
     [ForeignKey("AttemptId")]
     [InverseProperty("GitRepositoryOperation")]
     public virtual ExecutionAttempt Attempt { get; set; } = null!;
+
+    [ForeignKey("CheckpointId")]
+    [InverseProperty("GitRepositoryOperations")]
+    public virtual WorkspaceCheckpoint? Checkpoint { get; set; }
 }

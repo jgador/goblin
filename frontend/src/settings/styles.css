@@ -39,8 +39,6 @@
 .github-repository-row { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:12px; border-bottom:1px solid var(--border); padding:11px 0; }
 .github-repository-row span { min-width:0; overflow-wrap:anywhere; }
 .github-repository-row button { flex-shrink:0; }
-.github-repository-picker { margin-top:14px; }
-.settings-github-repositories > button { margin-top:12px; }
 .settings-dialog [hidden] { display:none !important; }
 @media(max-width:760px) { .settings-dialog { width:100vw; max-width:none; height:100dvh; max-height:none; margin:0; border:0; border-radius:0; } .settings-layout { display:flex; flex-direction:column; } .settings-header { padding:18px; } .settings-nav { display:flex; flex-shrink:0; padding:10px 12px; gap:4px; overflow:auto; } .settings-nav p { display:none; } .settings-nav button { width:auto; margin:0; font-size:12px; flex-shrink:0; } .settings-content { padding:22px; flex:1; } .settings-content > section { min-height:0; } }
 

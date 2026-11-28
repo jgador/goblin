@@ -143,7 +143,9 @@ internal static class WebServices
                 MemoryLimit = configuration.SandboxMemoryLimit
             };
             builder.Services.AddSingleton(sandboxOptions);
-            builder.Services.AddSingleton<IInspectionHost, InspectionHost>();
+            builder.Services.AddSingleton<InspectionHost>();
+            builder.Services.AddSingleton<IInspectionHost>(services => services.GetRequiredService<InspectionHost>());
+            builder.Services.AddSingleton<IWorkspaceCheckpointSource>(services => services.GetRequiredService<InspectionHost>());
             builder.Services.AddSingleton<InspectionCoordinator>();
             builder.Services.AddHostedService(services => services.GetRequiredService<InspectionCoordinator>());
             builder.Services.AddSingleton<IExecutionHost>(services => options.ExecutionHost ?? new SandboxHost(kubernetes, sandboxOptions,

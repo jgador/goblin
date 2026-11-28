@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Goblin.Application.GitRepositories;
 using Goblin.Application.Runtime;
 using Goblin.Application.Workspaces;
 using Goblin.Contracts;
@@ -42,10 +43,12 @@ public sealed partial class WorkStore
 
     public static readonly long DefaultAgentId = 1;
 
-    public async Task<WorkView[]> ListAsync(CancellationToken token = default)
+    public async Task<WorkView[]> ListAsync(CancellationToken token = default, long? projectId = null)
     {
         await using GoblinDbContext db = await _dbFactory.CreateDbContextAsync(token);
-        Row[] rows = await db.WorkItems.AsNoTracking().OrderByDescending(x => x.UpdatedAt)
+        IQueryable<Row> query = db.WorkItems.AsNoTracking();
+        if (projectId is { } id) query = query.Where(x => x.GitRepositoryId == id);
+        Row[] rows = await query.OrderByDescending(x => x.UpdatedAt)
             .ThenBy(x => x.Id).ToArrayAsync(token);
         return [.. rows.Select(View)];
     }
@@ -88,7 +91,7 @@ public sealed partial class WorkStore
         WorkCommandPolicy.Validate(command);
         WorkView? replay = await ReplayAsync(command, token);
         if (replay is not null) return replay;
-        string? title = command.Action == WorkAction.Create ? await GenerateTitleAsync(command.Text, token) : null;
+        string? title = CreatesWork(command.Action) ? await GenerateTitleAsync(command.Text, token) : null;
         GitRepositoryProposal? proposal = await ProposalAsync(command, token);
         await using GoblinDbContext db = await _dbFactory.CreateDbContextAsync(token);
         await using IDbContextTransaction transaction = await ApplicationTransaction.BeginAsync(db, token);
@@ -135,13 +138,15 @@ public sealed partial class WorkStore
         DateTimeOffset now = DateTimeOffset.UtcNow;
         Row? row = await db.WorkItems.SingleOrDefaultAsync(x => x.Id == command.WorkId, token);
         WorkItem work;
-        if (command.Action == WorkAction.Create)
+        if (CreatesWork(command.Action))
         {
             if (row is not null) throw new ApplicationFailure("work_already_exists");
             work = new(command.WorkId, command.Text ?? "", now,
                 title ?? throw new InvalidOperationException("Work creation requires a prepared title."));
             work.Assign(DefaultAgentId, now);
-            row = new() { Id = work.Id, CreatedAt = now.UtcDateTime, Version = 0 };
+            if (command.ProjectId is { } id && !await db.GithubRepositories.AnyAsync(x => x.Id == id && x.Enabled, token))
+                throw new ApplicationFailure("project_unavailable");
+            row = new() { Id = work.Id, GitRepositoryId = command.ProjectId, CreatedAt = now.UtcDateTime, Version = 0 };
             db.WorkItems.Add(row);
         }
         else
@@ -149,11 +154,19 @@ public sealed partial class WorkStore
             if (row is null) throw new ApplicationFailure("work_not_found");
             if (command.ExpectedVersion != row.Version) throw new ApplicationFailure("work_changed");
             work = WorkStatePersistence.Restore(row);
+            if (command.Action is not (WorkAction.PublishCheckpoint or WorkAction.ReconcilePublication or WorkAction.Rename or WorkAction.AddContext) &&
+                await WorkspacePublicationStore.Pending(db).AnyAsync(x => x.Attempt.WorkId == work.Id, token))
+                throw new ApplicationFailure("publication_in_progress");
         }
 
         switch (command.Action)
         {
             case WorkAction.Create: break;
+            case WorkAction.PublishCheckpoint:
+            case WorkAction.ReconcilePublication:
+                if (row.GitRepositoryId is null) throw new ApplicationFailure("publication_unavailable");
+                await WorkspacePublicationStore.SubmitAsync(db, outbox, work, command, _limits, now, token);
+                break;
             case WorkAction.Rename:
                 work.Rename(command.Text, now);
                 break;
@@ -162,16 +175,28 @@ public sealed partial class WorkStore
                 if (!await db.Agents.AnyAsync(x => x.Id == agentId, token)) throw new ApplicationFailure("agent_not_found");
                 work.Assign(agentId, now);
                 break;
+            case WorkAction.RunInProject:
+                if (row.GitRepositoryId is not null || LastRepository(work.Snapshot()) is not null)
+                    throw new ApplicationFailure("repository_requires_new_work");
+                row.GitRepositoryId = command.ProjectId!.Value;
+                ExecutionTarget? handoff = work.GitRepositoryRequest?.Target ??
+                    (work.Attention?.Reason == AttentionReason.InputRequired ? work.CurrentAttempt?.Target : null);
+                if (handoff is null) goto case WorkAction.Execute;
+                if (command.ModelSelectionProvided || command.Model is not null || command.ReasoningEffort is not null)
+                    throw new ApplicationFailure("invalid_model_selection");
+                await QueueProjectAsync(db, outbox, work, row.GitRepositoryId.Value,
+                    await IdentitySequence.NextAsync(db, IdentityKind.Attempt, token), handoff, false, now, token);
+                break;
             case WorkAction.FollowUp:
                 work.RequestChanges(command.AttemptId ?? 0, command.Text ?? "", now);
                 goto case WorkAction.Execute;
             case WorkAction.Execute:
             case WorkAction.Retry:
+            case WorkAction.CreateAndRun:
                 Persistence.Entities.Agent agent = await db.Agents.SingleOrDefaultAsync(x => x.Id == work.AgentId, token)
                     ?? throw new ApplicationFailure("agent_required");
                 Persistence.Entities.Connection connection = await db.Connections.SingleAsync(x => x.Id == agent.ConnectionId, token);
                 long attemptId = await IdentitySequence.NextAsync(db, IdentityKind.Attempt, token);
-                GitRepositoryChange? gitRepository = null; // Bound only by a verified proposal.
                 bool inheritExecutionTarget = command.Action is WorkAction.Retry or WorkAction.FollowUp;
                 string? model = command.ModelSelectionProvided ? command.Model :
                     command.Model ?? (inheritExecutionTarget ? work.CurrentAttempt?.Target.RequestedModel : agent.Model);
@@ -180,7 +205,14 @@ public sealed partial class WorkStore
                         ? work.CurrentAttempt?.Target.RequestedEffort : null);
                 if (command.ModelSelectionProvided || command.Model is not null || command.ReasoningEffort is not null)
                     await ModelCatalogStore.ValidateSelectionAsync(db, connection, model, effort, token);
-                var target = new ExecutionTarget(connection.Runtime, connection.Id, model, gitRepository, effort);
+                var target = new ExecutionTarget(connection.Runtime, connection.Id, model, requestedEffort: effort);
+                if (row.GitRepositoryId is { } projectId)
+                {
+                    if (command.GitRepository is not null || command.Delivery is not null)
+                        throw new ApplicationFailure("invalid_command");
+                    await QueueProjectAsync(db, outbox, work, projectId, attemptId, target, command.Action == WorkAction.Retry, now, token);
+                    break;
+                }
                 proposal ??= await EnabledProposalAsync(db, work.Snapshot(), command, token);
                 if (proposal is not null)
                 {
@@ -203,6 +235,7 @@ public sealed partial class WorkStore
                 await outbox.PublishAsync(new DispatchWork(work.Id, attemptId));
                 break;
             case WorkAction.PrepareGitRepository:
+                if (row.GitRepositoryId is not null) throw new ApplicationFailure("invalid_command");
                 ExecutionTarget previous = work.GitRepositoryRequest?.Target ?? work.CurrentAttempt?.Target
                     ?? throw new ApplicationFailure("invalid_command");
                 await SaveProposalAsync(db, work, await IdentitySequence.NextAsync(db, IdentityKind.Attempt, token), previous,
@@ -239,7 +272,7 @@ public sealed partial class WorkStore
                     if (suggestions.Length > 0)
                     {
                         work.RequestGitRepositorySetupForAnswer(command.DecisionId ?? 0, command.Text ?? "", suggestions, now);
-                        await ContinueEnabledGitRepositoryAsync(db, outbox, work, command, externalConversation, now, token);
+                        await ContinueEnabledGitRepositoryAsync(db, outbox, row, work, command, externalConversation, now, token);
                         break;
                     }
                 }
@@ -255,7 +288,7 @@ public sealed partial class WorkStore
                 break;
             case WorkAction.AddContext:
                 work.AddContext(await IdentitySequence.NextAsync(db, IdentityKind.Event, token), command.Text ?? "", now);
-                await ContinueEnabledGitRepositoryAsync(db, outbox, work, command, externalConversation, now, token);
+                await ContinueEnabledGitRepositoryAsync(db, outbox, row, work, command, externalConversation, now, token);
                 break;
             case WorkAction.Reconcile:
                 ExecutionAttempt? uncertain = work.CurrentAttempt;
@@ -396,6 +429,9 @@ public sealed partial class WorkStore
     }
 
     private static WorkView View(Row row) => new(row.Version, new(row.CreatedAt, TimeSpan.Zero),
-        new(row.UpdatedAt, TimeSpan.Zero), WorkStatePersistence.Snapshot(row));
+        new(row.UpdatedAt, TimeSpan.Zero), WorkStatePersistence.Snapshot(row))
+    { ProjectId = row.GitRepositoryId };
+
+    private static bool CreatesWork(WorkAction action) => action is WorkAction.Create or WorkAction.CreateAndRun;
 
 }

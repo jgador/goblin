@@ -6,13 +6,14 @@ import {
 import type { SettingsSelection } from "../settings/navigation.js";
 
 export type WorkspaceView =
-    "board" | "work" | "chat" | "new" | "knowledge" | "settings";
+    "board" | "work" | "chat" | "new" | "project" | "knowledge" | "settings";
 export type WorkspaceContext =
     | "board"
     | "new"
     | "knowledge"
     | `work:${string}`
     | `chat:${string}`
+    | `project:${string}`
     | `settings:${SettingsSelection}`;
 type Destination = { view: WorkspaceView; id: string };
 
@@ -25,6 +26,7 @@ export class WorkspaceNavigation {
     readonly query = new URLSearchParams(location.search);
     private workId = "";
     private chatId = "";
+    private projectId = "";
     private page: WorkspaceView;
     private section = settingsSelection(this.query);
     private returnDestination: Destination = { view: "board", id: "" };
@@ -34,6 +36,7 @@ export class WorkspaceNavigation {
         this.page = view;
         if (view === "work") this.workId = id;
         if (view === "chat") this.chatId = id;
+        if (view === "project") this.projectId = id;
         if (this.page === "settings")
             history.replaceState(null, "", settingsHref(this.section));
     }
@@ -46,6 +49,9 @@ export class WorkspaceNavigation {
     }
     get activeChat() {
         return this.chatId;
+    }
+    get activeProject() {
+        return this.page === "project" ? this.projectId : "";
     }
     get settingsSection() {
         return this.section;
@@ -62,6 +68,7 @@ export class WorkspaceNavigation {
     get context(): WorkspaceContext {
         if (this.page === "work") return `work:${this.workId}`;
         if (this.page === "chat") return `chat:${this.chatId}`;
+        if (this.page === "project") return `project:${this.projectId}`;
         if (this.page === "settings") return `settings:${this.section}`;
         return this.page;
     }
@@ -73,8 +80,11 @@ export class WorkspaceNavigation {
             return { view: page, id: settingsSelection(params) };
         if (page === "knowledge") return { view: page, id: "" };
         const item = params.get("item");
+        const project = params.get("project");
         const conversation = params.get("conversation");
         if (item) return { view: "work", id: item };
+        if (project && /^[1-9]\d*$/.test(project))
+            return { view: "project", id: project };
         if (conversation !== null) return { view: "chat", id: conversation };
         return { view: params.has("new") ? "new" : "board", id: "" };
     }
@@ -89,15 +99,18 @@ export class WorkspaceNavigation {
                         ? this.workId
                         : this.page === "chat"
                           ? this.chatId
-                          : "",
+                          : this.activeProject,
             };
         const push =
             mode === "auto" &&
             (next !== this.page ||
+                (next === "project" && id !== this.projectId) ||
                 (next === "settings" && id !== this.section)) &&
             (this.isDirectory ||
                 next === "knowledge" ||
                 next === "settings" ||
+                next === "project" ||
+                this.page === "project" ||
                 (this.page === "board" && next !== "board"));
         this.page = next;
         let path: string;
@@ -107,6 +120,9 @@ export class WorkspaceNavigation {
         } else if (next === "chat") {
             this.chatId = id;
             path = `/?conversation=${encodeURIComponent(id)}`;
+        } else if (next === "project") {
+            this.projectId = id;
+            path = `/work?project=${encodeURIComponent(id)}`;
         } else if (next === "settings") {
             this.section = settingsTarget(id);
             path = settingsHref(this.section);

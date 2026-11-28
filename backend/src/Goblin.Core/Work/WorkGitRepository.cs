@@ -87,6 +87,6 @@ public sealed partial class WorkItem
         Status = WorkStatus.NeedsAttention;
         Attention = new(AttentionReason.GitRepositoryRequired);
         Record(WorkEventKind.GitRepositoryRequested, now, CurrentAttempt?.Id,
-            text: "Choose a repository and review GitHub access for this Work.");
+            text: "Choose a project for this Work.");
     }
 }

@@ -9,7 +9,7 @@ using K = Goblin.Execution.Kubernetes;
 
 namespace Goblin.Execution;
 
-public sealed class InspectionHost : IInspectionHost
+public sealed class InspectionHost : IInspectionHost, IWorkspaceCheckpointSource
 {
     private readonly KubernetesApi _api;
     private readonly SandboxOptions _options;
@@ -63,7 +63,53 @@ public sealed class InspectionHost : IInspectionHost
         await _api.PatchAsync(Sandboxes(session) + "/" + name, SuspendPatch(), token);
     }
 
-    public K.Sandbox Manifest(InspectionAllocation session, bool suspended)
+    public async Task CopyBundleAsync(InspectionAllocation allocation, Stream output, CancellationToken token)
+    {
+        KubernetesWorkspaceAddress address = Source(allocation);
+        K.Sandbox? workspace = await _api.GetAsync<K.Sandbox>(address.Sandboxes + "/" + address.Name, token);
+        if (workspace?.Spec.OperatingMode != K.SandboxOperatingMode.Suspended ||
+            await _api.GetAsync<K.Pod>(address.Core + "/pods/" + address.Name, token) is not null)
+            throw new IOException("The Work sandbox is still active.");
+
+        try
+        {
+            using var ready = CancellationTokenSource.CreateLinkedTokenSource(token);
+            ready.CancelAfter(TimeSpan.FromSeconds(45));
+            await StartReaderAsync(allocation, ready.Token);
+            while (true)
+            {
+                InspectionObservation observation = await ObserveAsync(allocation, ready.Token);
+                if (observation == InspectionObservation.Running) break;
+                if (observation != InspectionObservation.Pending) throw new IOException("The checkpoint workspace could not be opened.");
+                await Task.Delay(250, ready.Token);
+            }
+            await InspectionFiles.CopyOutputAsync(_api, allocation,
+                ["git", "-C", "/workspace/repository", "bundle", "create", "-", "refs/heads/" + GitRepositoryGrant.WorkBranch(allocation.WorkId)],
+                output, 128L * 1024 * 1024, token);
+        }
+        finally
+        {
+            await StopReaderAsync(allocation, CancellationToken.None);
+        }
+    }
+
+    private async Task StartReaderAsync(InspectionAllocation allocation, CancellationToken token)
+    {
+        if (await _api.GetAsync<K.PersistentVolumeClaim>(Core(allocation) + "/persistentvolumeclaims/" + Source(allocation).Name, token) is null ||
+            !await _api.CreateAsync(Sandboxes(allocation), Manifest(allocation, false, activeDeadlineSeconds: 120), token))
+            throw new IOException("The retained checkpoint workspace is unavailable.");
+    }
+
+    public async Task StopReaderAsync(InspectionAllocation allocation, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        await StopAsync(allocation, deadline.Token);
+        while (await _api.GetAsync<K.Pod>(Core(allocation) + "/pods/" + Name(allocation.Id), deadline.Token) is not null)
+            await Task.Delay(250, deadline.Token);
+    }
+
+    public K.Sandbox Manifest(InspectionAllocation session, bool suspended, long? activeDeadlineSeconds = null)
     {
         string name = Name(session.Id);
         var volumes = new List<K.SandboxVolume>
@@ -92,6 +138,7 @@ public sealed class InspectionHost : IInspectionHost
                     {
                         MountServiceAccountToken = false,
                         RestartPolicy = "Never",
+                        ActiveDeadlineSeconds = activeDeadlineSeconds,
                         TerminationGraceSeconds = 2,
                         SecurityContext = new()
                         {

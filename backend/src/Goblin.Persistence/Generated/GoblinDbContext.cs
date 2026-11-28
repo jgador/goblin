@@ -160,6 +160,8 @@ public partial class GoblinDbContext : DbContext
         {
             entity.HasKey(e => e.Id).HasName("repository_operation_pkey");
 
+            entity.HasIndex(e => new { e.CheckpointId, e.Id }, "checkpoint_publication").HasFilter("(checkpoint_id IS NOT NULL)");
+
             entity.HasIndex(e => e.AttemptId, "one_repository_operation")
                 .IsUnique()
                 .HasFilter("(state = ANY (ARRAY['Queued'::text, 'Running'::text, 'Uncertain'::text]))");
@@ -170,6 +172,8 @@ public partial class GoblinDbContext : DbContext
             entity.HasOne(d => d.Attempt).WithOne(p => p.GitRepositoryOperation)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("repository_operation_attempt_id_fkey");
+
+            entity.HasOne(d => d.Checkpoint).WithMany(p => p.GitRepositoryOperations).HasConstraintName("repository_operation_checkpoint_id_fkey");
         });
 
         modelBuilder.Entity<GitRepositorySetupMemory>(entity =>
@@ -239,6 +243,8 @@ public partial class GoblinDbContext : DbContext
             entity.Property(e => e.Version).HasDefaultValue(1L);
 
             entity.HasOne(d => d.Agent).WithMany(p => p.WorkItems).HasConstraintName("work_item_agent_id_fkey");
+
+            entity.HasOne(d => d.GitRepository).WithMany(p => p.WorkItems).HasConstraintName("work_item_repository_id_fkey");
         });
 
         modelBuilder.Entity<WorkspaceCheckpoint>(entity =>

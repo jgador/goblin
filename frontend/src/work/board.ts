@@ -216,3 +216,14 @@ export function renderBoard({
         </div>
     </section>`;
 }
+
+export function renderProjectBoard(
+    matches: readonly View[],
+    loaded: boolean,
+    unavailable: boolean,
+) {
+    return `<section class="project-board" aria-labelledby="project-work-heading">
+        <h2 id="project-work-heading">Work</h2>
+        ${loaded ? columns(matches) : `<p role="status">${unavailable ? "Work unavailable" : "Loading work…"}</p>`}
+    </section>`;
+}

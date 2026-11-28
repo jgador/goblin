@@ -59,7 +59,13 @@ async function settingsFixture(
             json = github;
         } else if (path === "/api/github/available-repositories")
             json = [gitHubRepository];
-        else if (path === "/api/github/repositories") {
+        else if (path === "/api/projects") {
+            expect(request.postDataJSON()).toEqual({
+                repository: gitHubRepository.name,
+            });
+            gitHubRepository.enabled = true;
+            json = gitHubRepository;
+        } else if (path === "/api/github/repositories") {
             if (request.method() === "POST")
                 gitHubRepository.enabled =
                     request.postDataJSON().enabled === "true";
@@ -142,11 +148,6 @@ test("Settings keeps the Work draft and uses both connection panels", async ({
     github.login = "owner";
     github.userCode = null;
     await expect(dialog.getByText("@owner · Connected")).toBeVisible();
-    await dialog.getByRole("button", { name: "Choose repositories" }).click();
-    await dialog.getByRole("button", { name: "Enable", exact: true }).click();
-    await expect(
-        dialog.getByRole("button", { name: "Disable owner/project" }),
-    ).toBeVisible();
     await page.screenshot({
         path: test.info().outputPath("settings-github.png"),
         fullPage: true,
@@ -155,6 +156,19 @@ test("Settings keeps the Work draft and uses both connection panels", async ({
     await expect(
         page.getByLabel("Workspace menu", { exact: true }),
     ).toBeFocused();
+    await expect(page.getByPlaceholder("Describe the work")).toHaveValue(
+        "Keep this draft while I connect GitHub",
+    );
+    await page
+        .getByRole("button", { name: "Add project", exact: true })
+        .click();
+    const project = page.getByRole("dialog", { name: "Add project" });
+    await project.getByRole("button", { name: "owner/project" }).click();
+    await project.getByRole("button", { name: "Add project" }).click();
+    await expect(project).toBeHidden();
+    await expect(
+        page.getByRole("heading", { name: "project", exact: true }),
+    ).toBeVisible();
     expect(errors).toEqual([]);
 });
 

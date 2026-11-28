@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Goblin.Persistence.Entities;
 
 [Table("work_item")]
+[Index("GitRepositoryId", "UpdatedAt", "Id", Name = "work_item_project_updated", IsDescending = new[] { false, true, false })]
 [Index("UpdatedAt", "Id", Name = "work_item_updated", IsDescending = new[] { true, false })]
 public partial class WorkItem
 {
@@ -38,6 +39,9 @@ public partial class WorkItem
     [Column("updated_at")]
     public DateTime UpdatedAt { get; set; }
 
+    [Column("repository_id")]
+    public long? GitRepositoryId { get; set; }
+
     [ForeignKey("AgentId")]
     [InverseProperty("WorkItems")]
     public virtual Agent? Agent { get; set; }
@@ -50,6 +54,10 @@ public partial class WorkItem
 
     [InverseProperty("Work")]
     public virtual ICollection<ExternalMessage> ExternalMessages { get; set; } = [];
+
+    [ForeignKey("GitRepositoryId")]
+    [InverseProperty("WorkItems")]
+    public virtual GithubRepository? GitRepository { get; set; }
 
     [InverseProperty("Work")]
     public virtual ICollection<GitRepositorySetupMemory> GitRepositorySetupMemories { get; set; } = [];

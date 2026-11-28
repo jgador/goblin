@@ -86,6 +86,7 @@ export type Work = {
         state: GitRepositoryOperationState;
         commit?: string;
         url?: string;
+        checkpointId?: string;
     }[];
     attempts: Attempt[];
     history: {
@@ -133,6 +134,7 @@ export type View = {
     createdAt: string;
     updatedAt: string;
     work: Work;
+    projectId?: string | null;
 };
 export type Conversation = {
     id: string;
@@ -158,38 +160,28 @@ export type ModelSelectionPayload = {
     model?: string | null;
     reasoningEffort?: string | null;
 };
-export type RepositorySetupPayload = {
-    repository: Pick<
-        GitRepositoryChange,
-        "repository" | "gitAuthorName" | "gitAuthorEmail"
-    >;
-    delivery?: {
-        baseBranch: string | null;
-        push: boolean;
-        openPullRequest: boolean;
-    };
-};
 export type SelectedWorkAction =
-    | ({ action: typeof WorkAction.Execute } & Partial<RepositorySetupPayload> &
-          ModelSelectionPayload)
     | ({
-          action: typeof WorkAction.PrepareGitRepository;
-      } & RepositorySetupPayload)
-    | ({ action: typeof WorkAction.Retry } & Partial<RepositorySetupPayload> &
-          ModelSelectionPayload)
+          action: typeof WorkAction.Execute | typeof WorkAction.Retry;
+      } & ModelSelectionPayload)
     | ({
           action: typeof WorkAction.FollowUp;
           text: string;
           attemptId: string;
-      } & Partial<RepositorySetupPayload> &
-          ModelSelectionPayload)
+      } & ModelSelectionPayload)
+    | ({
+          action: typeof WorkAction.RunInProject;
+          projectId: string;
+      } & ModelSelectionPayload)
+    | { action: typeof WorkAction.Reconcile | typeof WorkAction.Cancel }
     | {
           action:
-              | typeof WorkAction.AuthorizeGitRepository
-              | typeof WorkAction.DenyGitRepository;
-          authorizationId: string;
+              | typeof WorkAction.PublishCheckpoint
+              | typeof WorkAction.ReconcilePublication;
+          attemptId: string;
+          checkpointId: string;
+          openDraftPullRequest?: true;
       }
-    | { action: typeof WorkAction.Reconcile | typeof WorkAction.Cancel }
     | { action: typeof WorkAction.Approve; attemptId?: string }
     | {
           action:
@@ -203,9 +195,14 @@ export type SelectedWorkAction =
       };
 export type WorkCommandPayload = { commandId: string; workId: string } & (
     | { action: typeof WorkAction.Create; text: string }
+    | {
+          action: typeof WorkAction.CreateAndRun;
+          text: string;
+          projectId: string;
+      }
     | ({ expectedVersion: string } & SelectedWorkAction)
 );
 export type ConversationCommandPayload = {
     conversationId: string;
     messageId: string;
-} & ({ text: string } | { text: null; workId: string });
+} & ({ text: string } | { text: null; workId: string; projectId?: string });

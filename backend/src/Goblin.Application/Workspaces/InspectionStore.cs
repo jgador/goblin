@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Goblin.Application.GitRepositories;
 using Goblin.Application.Runtime;
 using Goblin.Application.Work;
 using Goblin.Contracts;
@@ -85,6 +86,8 @@ public sealed class InspectionStore
         WorkSnapshot work = WorkStatePersistence.Snapshot(workRow);
         if (!WorkWorkspace.RetainsVolume(work.Status))
             throw new ApplicationFailure("workspace_closed");
+        if (await WorkspacePublicationStore.Pending(db).AnyAsync(x => x.Attempt.WorkId == workId, token))
+            throw new ApplicationFailure("publication_in_progress");
         if (await WorkspaceSessionQueries.Active(db.WorkspaceSessions).AnyAsync(x => x.WorkId == workId, token))
             throw new ApplicationFailure("workspace_session_exists");
         AttemptSnapshot? attempt = work.Attempts.SingleOrDefault(x => x.Id == attemptId && x.Target.GitRepository is not null) ?? throw new ApplicationFailure("workspace_not_found");

@@ -20,14 +20,22 @@ export class WorkCommands {
         ) => Promise<string[]>,
     ) {}
 
-    async create(text: string): Promise<WorkRequest> {
+    async create(text: string, projectId?: string): Promise<WorkRequest> {
         const [commandId, workId] = await this.reserve(
             IdentityKind.Command,
             IdentityKind.Work,
         );
         return {
             path: "/api/work/commands",
-            body: { commandId, workId, action: WorkAction.Create, text },
+            body: projectId
+                ? {
+                      commandId,
+                      workId,
+                      action: WorkAction.CreateAndRun,
+                      text,
+                      projectId,
+                  }
+                : { commandId, workId, action: WorkAction.Create, text },
         };
     }
 
@@ -64,14 +72,23 @@ export class WorkCommands {
         };
     }
 
-    async track(conversationId: string): Promise<ConversationRequest> {
+    async track(
+        conversationId: string,
+        projectId?: string,
+    ): Promise<ConversationRequest> {
         const [workId, messageId] = await this.reserve(
             IdentityKind.Work,
             IdentityKind.Message,
         );
         return {
             path: "/api/conversations/commands",
-            body: { conversationId, messageId, text: null, workId },
+            body: {
+                conversationId,
+                messageId,
+                text: null,
+                workId,
+                ...(projectId ? { projectId } : {}),
+            },
         };
     }
 }

@@ -7,6 +7,13 @@ attempts, Git checkpoints, and PVCs.
 
 ## Using Work
 
+Connect GitHub in Settings, then use **Add project** in the sidebar. Search the
+repository suggestions or enter the full `owner/repository` name. Each project shows
+the same four Work lanes and has its own composer.
+Describe the work and select the circular **Run** button to create and queue it.
+The project supplies the repository and base branch. Changes stay local during the run.
+Use **Project settings** to set the base branch for new Work.
+
 **Work inbox** opens in **Board** view, grouping items into Ready, In progress,
 Needs attention, and Closed. All four lanes stay visible when empty. Closed includes
 completed and cancelled Work. Choose **List** to see items ordered by most recently
@@ -30,9 +37,9 @@ default agent. The description can be a change request or a question.
 A failed title request keeps the draft available to retry.
 The **Codex** button shows the current status and links to connection settings.
 When Codex is disconnected, **Connect Codex** below the composer opens its setup page.
-**Run** starts Codex from the Ready item. If Goblin detects repository references,
-**Review Git scope** opens repository setup and shows the effective Git authorization
-before dispatch. Use **Add repository** to choose a repository directly.
+**Run** starts Codex from the Ready item. If Work needs a repository, select an
+existing project and choose **Run in project**. Add the repository as a project first
+if it is missing.
 In **New chat**, **Save message** saves a
 message in an untracked conversation. **Track this work** creates Work from it.
 **Track this work**, the ChatGPT plugin, and authorized Slack requests also use Codex
@@ -75,6 +82,10 @@ Close the full diff or press **Escape** while reviewing to return to the summary
 Expand a file or load more lines to read longer diffs. The
 [saved diff](workspace-lifecycle.md#files-and-git-checkpoints)
 is available while the execution pod is stopped and is cleared when the Work closes.
+For project Work, use **Open draft PR** or **Push branch** at the bottom of
+**Changes** while the current result diff is open. Check any unconfirmed publication
+outcome before completing Work. On narrow screens, close **Changes** to return to
+**Approve & complete** in the **Review result** card.
 
 If a command response is lost, **Resend command** sends the original command ID and
 payload; **Keep saved state** keeps the server view. Refresh never replays a command.
@@ -118,9 +129,9 @@ Successful runtime execution never completes Work.
 
 | Attention reason | Next step |
 | --- | --- |
-| `InputRequired` | `Answer` the current decision. A paused (`Waiting`) attempt queues its next runtime turn; otherwise Work returns to `Ready`. Repository choices and delivery changes still follow the authorization rules. |
-| `GitRepositoryRequired` (wire: `RepositoryRequired`) | `PrepareRepository`, then `AuthorizeRepository` or `DenyRepository` the saved preview. |
-| `ResultReview` | `Approve` completes Work. `FollowUp` saves feedback and queues the next run or presents its Git scope for approval. |
+| `InputRequired` | `Answer` the current decision. A paused (`Waiting`) attempt queues its next runtime turn. Otherwise, Work returns to `Ready` or asks for a project. |
+| `GitRepositoryRequired` (wire: `RepositoryRequired`) | Choose an enabled project and submit `RunInProject`. |
+| `ResultReview` | `Approve` completes Work. `FollowUp` saves feedback and queues the next run. `PublishCheckpoint` publishes the reviewed project commit, and `ReconcilePublication` checks an unconfirmed outcome. |
 | `Failure` | `Retry` (new attempt) or `Cancel`. |
 | `UncertainExecution` | `Reconcile`, or `Cancel` and wait for confirmation. Retry is rejected until the stop is confirmed. |
 | `CleanupRequired` | `Reconcile` the failed cleanup. The outcome stays saved. |

@@ -190,7 +190,7 @@ test("GitHub permissions and disconnect remain explicit and return to Connection
         .getByRole("link", { name: "Manage GitHub", exact: true })
         .click();
     await expect(
-        page.getByRole("heading", { name: "Enabled repositories" }),
+        page.getByRole("heading", { name: "Project access" }),
     ).toBeVisible();
     await expect(
         page.getByText("example-owner/project", { exact: true }),

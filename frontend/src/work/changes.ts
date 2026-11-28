@@ -4,6 +4,7 @@ import { escapeHtml as e, icon } from "./presentation.js";
 
 type SavedPatch = {
     checkpoint: {
+        id: string;
         repository: string;
         branch: string;
         commitSha: string;
@@ -39,11 +40,20 @@ export class WorkChangesPanel {
     private displayedRun?: string;
     private latestWithoutCheckpoint = false;
     private readonly latestNotice: HTMLElement;
-    private selected?: { reviewOpener?: string; previewCheckpointId?: string };
+    private selected?: {
+        reviewOpener?: string;
+        previewCheckpointId?: string;
+        loadedCheckpointId?: string;
+    };
+    private reviewedCheckpoint?: string;
     private files: DiffFile[] = [];
     private fileIndex = 0;
     private byFile = false;
     private restoreReviewFocus = false;
+
+    get reviewedCheckpointId() {
+        return this.reviewedCheckpoint;
+    }
 
     constructor(private readonly request: <T>(path: string) => Promise<T>) {
         this.resultEntry.id = "review-result-changes";
@@ -88,7 +98,8 @@ export class WorkChangesPanel {
                 <label class="diff-wrap"><input type="checkbox">Wrap lines</label>
                 <div class="work-changes-totals"></div>
             </div>
-            <div class="work-changes-body"></div>`;
+            <div class="work-changes-body"></div>
+            <footer class="work-changes-footer"></footer>`;
         this.meta = this.element.querySelector(".work-changes-meta")!;
         this.toolbar = this.element.querySelector(".work-changes-toolbar")!;
         this.totals = this.toolbar.querySelector(".work-changes-totals")!;
@@ -179,6 +190,7 @@ export class WorkChangesPanel {
             );
             if (this.selected !== selection) return;
             const { checkpoint, baseCommitSha, patch } = saved;
+            selection.loadedCheckpointId = checkpoint.id;
             this.displayedRun = checkpoint.attemptId ?? this.savedBy;
             this.updateLatestNotice();
             const origin = this.runs.indexOf(this.displayedRun ?? "") + 1;
@@ -257,6 +269,7 @@ export class WorkChangesPanel {
             return true;
         }
         this.selected.reviewOpener = opener;
+        this.reviewedCheckpoint = this.selected.loadedCheckpointId;
         this.fileIndex = 0;
         this.byFile = false;
         this.toolbar.hidden = false;
@@ -292,6 +305,7 @@ export class WorkChangesPanel {
     ) {
         const newWork = this.workId !== workId;
         const newCheckpoint = this.checkpointId !== checkpointId;
+        if (newWork || newCheckpoint) this.reviewedCheckpoint = undefined;
         if (newWork) {
             this.hide();
             this.selected = undefined;

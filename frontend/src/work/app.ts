@@ -8,6 +8,7 @@ import {
 import { ApiError, errorMessage } from "../api/client.js";
 import "../focus.js";
 import { Settings } from "../settings/settings.js";
+import type { GitRepositoryInfo } from "../settings/github.js";
 import { SystemResources } from "../settings/system.js";
 import {
     displayTimeZone,
@@ -41,13 +42,7 @@ import {
 } from "./model-selection.js";
 import { WorkspaceNavigation } from "./navigation.js";
 import type { WorkspaceContext, WorkspaceView } from "./navigation.js";
-import { workTitle } from "./presentation.js";
-import {
-    isRepositoryHandoff,
-    readRepositorySetup,
-    repositoryApprovalKey,
-    RepositoryDrafts,
-} from "./repository-setup.js";
+import { escapeHtml as e, icon, workTitle } from "./presentation.js";
 import {
     reviewableResult,
     runCheckpoint,
@@ -64,10 +59,43 @@ const workspace = new WorkspaceController(() =>
 );
 const navigation = new WorkspaceNavigation();
 const drafts = new ComposerDrafts();
-const repositoryDrafts = new RepositoryDrafts();
+const trackedProjects = new Map<string, string>();
 const runDiagnostics = new Map<string, RunDiagnostics>();
 const workCheckpoints = new Map<string, WorkCheckpoints>();
 const root = document.querySelector<HTMLDivElement>("#app")!;
+const projectDialog =
+    document.querySelector<HTMLDialogElement>("#project-dialog")!;
+const projectForm =
+    projectDialog.querySelector<HTMLFormElement>("#project-form")!;
+const projectField =
+    projectForm.querySelector<HTMLInputElement>("#project-field")!;
+const projectFormError =
+    projectForm.querySelector<HTMLElement>("#project-error")!;
+const saveProject =
+    projectForm.querySelector<HTMLButtonElement>("#save-project")!;
+const cancelProject =
+    projectForm.querySelector<HTMLButtonElement>("#cancel-project")!;
+const closeProject =
+    projectForm.querySelector<HTMLButtonElement>("#close-project")!;
+const projectSaveStatus = projectForm.querySelector("#project-save-status")!;
+const repositoryPicker = projectForm.querySelector<HTMLElement>(
+    "#project-repository-picker",
+)!;
+const repositoryResults = projectForm.querySelector<HTMLElement>(
+    "#project-repository-results",
+)!;
+const repositoryOptions = projectForm.querySelector("#project-repositories")!;
+const repositoryStatus = projectForm.querySelector(
+    "#project-repository-status",
+)!;
+let projectSetup:
+    | {
+          opener: HTMLElement;
+          project?: GitRepositoryInfo;
+          repositories?: GitRepositoryInfo[] | null;
+          saving: boolean;
+      }
+    | undefined;
 const searchDialog =
     document.querySelector<HTMLDialogElement>("#workspace-search")!;
 const searchInput =
@@ -78,7 +106,7 @@ const searchResults = searchDialog.querySelector<HTMLElement>(
 const searchStatus = searchDialog.querySelector<HTMLElement>(
     "#global-search-status",
 )!;
-const dom = new WorkspaceDom(root, repositoryDrafts);
+const dom = new WorkspaceDom(root);
 const workChanges = new WorkChangesPanel(api);
 const commands = new WorkCommands(
     async (...kinds) =>
@@ -274,11 +302,12 @@ function forgetWorkspace() {
     resetTimeZone();
     timezoneError = "";
     drafts.clear();
-    repositoryDrafts.clear();
+    trackedProjects.clear();
     pendingContext = undefined;
     titleEdit = undefined;
     listStatus = "all";
     closeSearch(false);
+    closeProjectDialog();
     inboxSearch = "";
     modelCatalogs.clear();
     modelSelections.clear();
@@ -393,9 +422,12 @@ async function refreshConnections() {
 
 function restoredContext(command: PendingCommand): WorkspaceContext {
     if (command.path === "/api/work/commands")
-        return command.body.action === WorkAction.Create
-            ? "new"
-            : `work:${command.body.workId}`;
+        return command.body.action === WorkAction.CreateAndRun &&
+            typeof command.body.projectId === "string"
+            ? `project:${command.body.projectId}`
+            : command.body.action === WorkAction.Create
+              ? "new"
+              : `work:${command.body.workId}`;
     return `chat:${command.body.conversationId}`;
 }
 
@@ -445,7 +477,8 @@ async function send(
             }
             if (
                 saved.path === "/api/work/commands" &&
-                saved.body.action === WorkAction.Create
+                (saved.body.action === WorkAction.Create ||
+                    saved.body.action === WorkAction.CreateAndRun)
             ) {
                 navigate("work", saved.body.workId);
                 destination = navigation.context;
@@ -512,6 +545,7 @@ function navigate(
     const leavingSettings = previous === "settings" && next !== "settings";
     if (leavingSettings) settings.reset();
     closeSearch(false);
+    closeProjectDialog();
     navigation.navigate(next, id, historyMode);
     titleEdit = undefined;
     activityOpen = false;
@@ -640,9 +674,182 @@ function closeActivity() {
 
 function focusDestination() {
     root.querySelector<HTMLElement>(
-        "#settings-title, .directory-heading h1, #work-title-heading, #chat-title, #board-heading, #home-title",
+        "#settings-title, .directory-heading h1, #work-title-heading, #chat-title, #board-heading, #home-title, #project-title",
     )?.focus();
 }
+
+function openProjectDialog(opener: HTMLElement, project?: GitRepositoryInfo) {
+    const setup = { opener, project, saving: false };
+    projectSetup = setup;
+    projectForm.querySelector("#project-dialog-title")!.textContent = project
+        ? "Project settings"
+        : "Add project";
+    projectForm.querySelector("#project-field-label")!.textContent = project
+        ? "Base branch for new Work"
+        : "GitHub repository";
+    projectForm.querySelector("#project-field-help")!.textContent = project
+        ? `${project.name} defaults to ${project.defaultBranch}.`
+        : "Search by name or enter owner/repository.";
+    projectForm.querySelector("#project-field-icon")!.innerHTML = icon(
+        project ? "branch" : "search",
+    );
+    projectField.required = !project;
+    projectField.value = project?.projectBaseBranch ?? "";
+    projectField.placeholder = project?.defaultBranch ?? "Find a repository";
+    projectFormError.textContent = "";
+    repositoryPicker.hidden = !!project;
+    updateProjectControls();
+    renderProjectRepositories();
+    projectDialog.showModal();
+    if (project) return;
+    void api<GitRepositoryInfo[]>(
+        "/api/github/available-repositories?page=1",
+    ).then(showRepositories, () => showRepositories(null));
+
+    function showRepositories(repositories: GitRepositoryInfo[] | null) {
+        if (projectSetup !== setup) return;
+        projectSetup.repositories = repositories;
+        renderProjectRepositories();
+    }
+}
+
+function updateProjectControls() {
+    const { project, saving } = projectSetup!;
+    const label = saving
+        ? project
+            ? "Saving…"
+            : "Adding…"
+        : project
+          ? "Save"
+          : "Add project";
+    saveProject.textContent = label;
+    const fullRepositoryName = /^[^/]+\/[^/]+$/.test(projectField.value.trim());
+    saveProject.disabled = saving || (!project && !fullRepositoryName);
+    cancelProject.disabled = closeProject.disabled = saving;
+    projectField.readOnly = saving;
+    repositoryPicker.inert = saving;
+    projectSaveStatus.textContent = saving ? label : "";
+}
+
+function renderProjectRepositories() {
+    const repositories = projectSetup?.repositories;
+    const query = projectField.value.trim().toLowerCase();
+    const matches = (repositories ?? [])
+        .filter(({ name }) => name.toLowerCase().includes(query))
+        .slice(0, 4);
+    repositoryResults.hidden = matches.length === 0;
+    repositoryOptions.innerHTML = matches
+        .map(({ name }) => {
+            const selected = name.toLowerCase() === query;
+            return `<li><button type="button" class="project-repository" data-repository="${e(name)}"${selected ? " data-selected" : ""}>${icon("folder")}<span>${e(name)}</span>${selected ? icon("check") : ""}</button></li>`;
+        })
+        .join("");
+    let status = "";
+    if (repositories === undefined) status = "Loading repositories…";
+    else if (repositories === null)
+        status = "Could not load repository suggestions.";
+    else if (!matches.length && !query.includes("/"))
+        status = query ? "No matching repositories." : "No repositories found.";
+    if (repositoryStatus.textContent !== status)
+        repositoryStatus.textContent = status;
+}
+
+function closeProjectDialog(restoreFocus = false) {
+    if (!projectDialog.open) return;
+    const setup = projectSetup!;
+    projectSetup = undefined;
+    projectDialog.close();
+    if (!restoreFocus) return;
+    const action = setup.project ? "project-settings" : "add-project";
+    const opener = setup.opener.isConnected
+        ? setup.opener
+        : root.querySelector<HTMLElement>(`[data-action="${action}"]`);
+    opener?.focus({ preventScroll: true });
+    if (document.activeElement !== opener)
+        document.getElementById("show-sidebar")?.focus({ preventScroll: true });
+}
+
+function dismissProjectDialog() {
+    if (!projectSetup?.saving) closeProjectDialog(true);
+}
+
+closeProject.innerHTML = icon("close");
+closeProject.addEventListener("click", dismissProjectDialog);
+cancelProject.addEventListener("click", dismissProjectDialog);
+projectDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    dismissProjectDialog();
+});
+function updateProjectInput() {
+    if (!projectSetup) return;
+    projectFormError.textContent = "";
+    updateProjectControls();
+    if (!projectSetup.project) renderProjectRepositories();
+}
+projectField.addEventListener("input", updateProjectInput);
+repositoryOptions.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element) || projectSetup?.saving) return;
+    const option = event.target.closest<HTMLButtonElement>("[data-repository]");
+    if (!option?.dataset.repository) return;
+    projectField.value = option.dataset.repository;
+    projectField.focus();
+    updateProjectInput();
+});
+projectForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const setup = projectSetup;
+    if (!setup || saveProject.disabled) return;
+    const session = workspace.signal;
+    const { project } = setup;
+    const value = projectField.value.trim();
+    setup.saving = true;
+    updateProjectControls();
+    projectFormError.textContent = "";
+    try {
+        if (project) {
+            const saved = await api<GitRepositoryInfo[]>(
+                `/api/projects/${encodeURIComponent(project.id)}`,
+                { baseBranch: value || null },
+            );
+            if (session.aborted) return;
+            const updated = saved.find(({ id }) => id === project.id);
+            if (updated) workspace.saveRepository(updated);
+            const open = projectSetup === setup;
+            if (open) closeProjectDialog();
+            render();
+            if (open)
+                root.querySelector<HTMLElement>(
+                    '[data-action="project-settings"]',
+                )?.focus({ preventScroll: true });
+        } else {
+            const saved = await api<GitRepositoryInfo>("/api/projects", {
+                repository: value,
+            });
+            if (session.aborted) return;
+            workspace.saveRepository(saved);
+            const open = projectSetup === setup;
+            if (open) {
+                closeProjectDialog();
+                if (navigation.view !== "work") navigate("project", saved.id);
+            }
+            render();
+            if (open) focusDestination();
+        }
+    } catch (failure) {
+        if (!session.aborted && projectSetup === setup) {
+            projectFormError.textContent = errorMessage(
+                failure,
+                "Could not save the project.",
+            );
+            projectField.focus();
+        }
+    } finally {
+        if (projectSetup === setup) {
+            setup.saving = false;
+            updateProjectControls();
+        }
+    }
+});
 
 function selectSearchResult(option: HTMLElement) {
     navigate(
@@ -740,12 +947,12 @@ function render(preserveMounted = false, forceSelect = false) {
         pending: !!pending,
         generatingTitle:
             pending?.path === "/api/work/commands"
-                ? pending.body.action === WorkAction.Create
+                ? pending.body.action === WorkAction.Create ||
+                  pending.body.action === WorkAction.CreateAndRun
                 : typeof pending?.body.workId === "string",
     };
     const rendered = dom.render({
         context,
-        approvalKey: repositoryApprovalKey(work),
         authenticated,
         preserveMounted,
         forceSelect,
@@ -766,6 +973,10 @@ function render(preserveMounted = false, forceSelect = false) {
                       settings: "Settings",
                       knowledge: "Knowledge",
                       board: "Work inbox",
+                      project:
+                          workspace.state.repositories.find(
+                              ({ id }) => id === navigation.activeProject,
+                          )?.name ?? "Project",
                       new: "New work",
                       work: work ? workTitle(work) : "Work",
                       chat:
@@ -785,6 +996,7 @@ function render(preserveMounted = false, forceSelect = false) {
                 activityOpen,
                 showChanges: !!changesWorkId,
                 changesOpen: workChanges.isOpen,
+                reviewedCheckpointId: workChanges.reviewedCheckpointId,
                 changesPreviewOpen: workChanges.isPreviewing,
                 conversationsOpen,
                 listStatus,
@@ -793,6 +1005,7 @@ function render(preserveMounted = false, forceSelect = false) {
                 refreshInterval,
                 refreshIntervals,
                 draft,
+                trackProject: trackedProjects.get(navigation.activeChat),
                 authenticated,
                 sessionChecked,
                 sessionFailures,
@@ -882,12 +1095,6 @@ function setModelEffort(value: string, updateOnly = false) {
         );
         if (button) button.disabled = !w || !modelCanSubmit(w);
     }
-    const gitHubRepositoryButton = root.querySelector<HTMLButtonElement>(
-        "#start-github-repository",
-    );
-    if (gitHubRepositoryButton)
-        gitHubRepositoryButton.disabled =
-            !w || !modelCanSubmit(w) || commandActive || !!submission.pending;
 }
 const openHeaderMenus = "#workspace-menu[open], #workspace-refresh[open]";
 root.addEventListener(
@@ -963,6 +1170,23 @@ document.addEventListener("click", async (event) => {
     }
     const action = target.dataset.action,
         value = target.dataset.value;
+    if (action === "select-project" && target.dataset.id) {
+        navigate("project", target.dataset.id);
+        render();
+        focusDestination();
+        return;
+    }
+    if (action === "add-project" || action === "project-settings") {
+        const project = workspace.state.repositories.find(
+            ({ id }) => id === navigation.activeProject,
+        );
+        if (action === "add-project" || project)
+            openProjectDialog(
+                target,
+                action === "add-project" ? undefined : project,
+            );
+        return;
+    }
     if (action === "open-search") {
         openSearch(target);
         return;
@@ -1237,7 +1461,7 @@ document.addEventListener("click", async (event) => {
         render();
         return;
     }
-    if (action === "new-work") navigate("new");
+    if (action === "new-work" && navigation.view !== "project") navigate("new");
     if (action === "view-chat") conversationsOpen = !conversationsOpen;
     if (action === "new-chat") {
         navigate("chat");
@@ -1270,21 +1494,33 @@ document.addEventListener("click", async (event) => {
         await command({ action: WorkAction.Execute, ...modelPayload(work) });
     if (action === "retry" && work)
         await command({ action: WorkAction.Retry, ...modelPayload(work) });
-    if (
-        action === "authorize-github-repository" ||
-        action === "deny-github-repository"
-    ) {
-        const authorizationId = work?.repositoryAuthorization?.id;
-        if (authorizationId)
-            await command({
-                action:
-                    action === "authorize-github-repository"
-                        ? WorkAction.AuthorizeGitRepository
-                        : WorkAction.DenyGitRepository,
-                authorizationId,
-            });
-    }
     if (action === "reconcile") await command({ action: WorkAction.Reconcile });
+    if (
+        work &&
+        ["publish-draft", "publish-branch", "reconcile-publication"].includes(
+            action ?? "",
+        )
+    ) {
+        const attempt = work.attempts.at(-1);
+        if (
+            !attempt?.checkpointId ||
+            (action !== "reconcile-publication" &&
+                (!workChanges.isOpen ||
+                    workChanges.reviewedCheckpointId !== attempt.checkpointId))
+        )
+            return;
+        await command({
+            action:
+                action === "reconcile-publication"
+                    ? WorkAction.ReconcilePublication
+                    : WorkAction.PublishCheckpoint,
+            attemptId: attempt.id,
+            checkpointId: attempt.checkpointId,
+            ...(action === "publish-draft"
+                ? { openDraftPullRequest: true }
+                : {}),
+        });
+    }
     if (action === "cancel") await command({ action: WorkAction.Cancel });
     if (action === "approve") {
         const result = reviewableResult(work);
@@ -1315,7 +1551,9 @@ document.addEventListener("click", async (event) => {
         canGenerateWorkTitle(workspace.state)
     ) {
         const conversationId = navigation.activeChat;
-        await send(() => commands.track(conversationId));
+        await send(() =>
+            commands.track(conversationId, trackedProjects.get(conversationId)),
+        );
     }
     render();
     if (action === "select-work" || action === "select-chat")
@@ -1345,48 +1583,14 @@ document.addEventListener("submit", async (event) => {
             await command({ action: WorkAction.Rename, text });
         return;
     }
-    if (kind === "github-repository") {
+    if (kind === "run-in-project") {
+        const projectId = String(new FormData(form).get("project") ?? "");
         const work = current()?.work;
-        if (!work) return;
-        const context = navigation.context;
-        const { errors, payload } = readRepositorySetup(form);
-        repositoryDrafts.setErrors(context, errors ?? {});
-        repositoryDrafts.showErrors(root, context);
-        if (!payload) {
-            root.querySelector<HTMLElement>(
-                ".work-setup [aria-invalid=true]",
-            )?.focus();
-            return;
-        }
-        const result = reviewableResult(work);
-        const feedback = drafts.get(navigation.context).trim();
-        if (result && !feedback) {
-            root.querySelector<HTMLTextAreaElement>("#reply")?.focus();
-            return;
-        }
-        if (isRepositoryHandoff(work))
+        if (projectId && work)
             await command({
-                action: WorkAction.PrepareGitRepository,
-                ...payload,
-            });
-        else if (result)
-            await command(
-                {
-                    action: WorkAction.FollowUp,
-                    text: feedback,
-                    attemptId: result.attemptId,
-                    ...payload,
-                },
-                true,
-            );
-        else
-            await command({
-                action:
-                    work.attention?.reason === AttentionReason.Failure
-                        ? WorkAction.Retry
-                        : WorkAction.Execute,
-                ...payload,
-                ...modelPayload(work),
+                action: WorkAction.RunInProject,
+                projectId,
+                ...(work.status === WorkStatus.Ready ? modelPayload(work) : {}),
             });
         return;
     }
@@ -1409,6 +1613,14 @@ document.addEventListener("submit", async (event) => {
     if (kind === "new") {
         if (!canGenerateWorkTitle(workspace.state)) return;
         await send(() => commands.create(text), true);
+    } else if (kind === "project") {
+        const projectId = navigation.activeProject;
+        if (
+            !projectId ||
+            form.querySelector<HTMLButtonElement>(".send")?.disabled
+        )
+            return;
+        await send(() => commands.create(text, projectId), true);
     } else if (kind === "chat") {
         const conversationId = navigation.activeChat;
         await send(() => commands.append(conversationId, text), true);
@@ -1437,6 +1649,11 @@ document.addEventListener("submit", async (event) => {
     render();
 });
 document.addEventListener("input", (event) => {
+    if (
+        event.target instanceof HTMLSelectElement &&
+        event.target.id === "track-project"
+    )
+        trackedProjects.set(navigation.activeChat, event.target.value);
     if (
         event.target instanceof HTMLInputElement &&
         event.target.id === "work-title-input" &&
@@ -1478,13 +1695,6 @@ document.addEventListener("input", (event) => {
             setModelEffort(nearest.value, true);
         }
         return;
-    }
-    if (
-        event.target instanceof HTMLInputElement &&
-        event.target.closest(".work-setup")
-    ) {
-        repositoryDrafts.clearError(navigation.context, event.target.id);
-        repositoryDrafts.showErrors(root, navigation.context);
     }
     if (
         event.target instanceof HTMLTextAreaElement &&
@@ -1539,13 +1749,6 @@ document.addEventListener("change", (event) => {
         if (!dom.sliderDragging) render(false, true);
         return;
     }
-    if (
-        event.target instanceof HTMLInputElement &&
-        event.target.id === "github-repository"
-    ) {
-        repositoryDrafts.clearError(navigation.context, "github-repository");
-        repositoryDrafts.showErrors(root, navigation.context);
-    }
 });
 document.addEventListener("focusin", (event) => {
     if (!(event.target instanceof Element)) return;
@@ -1593,6 +1796,7 @@ function cancelRename() {
 }
 
 document.addEventListener("keydown", (event) => {
+    if (projectDialog.open) return;
     if (
         (event.ctrlKey || event.metaKey) &&
         event.key.toLowerCase() === "k" &&

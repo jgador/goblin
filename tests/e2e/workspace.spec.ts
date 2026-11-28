@@ -620,8 +620,7 @@ test.describe("touch review", () => {
         const resultEntry = decision.getByRole("button", {
             name: "Review changes",
         });
-        const scope = decision.getByText("Change Git scope", { exact: true });
-        for (const action of [resultEntry, approve, scope]) {
+        for (const action of [resultEntry, approve]) {
             await expect(action).toBeInViewport();
             const bounds = (await action.boundingBox())!;
             expect(bounds.height).toBeGreaterThanOrEqual(44);
@@ -644,14 +643,6 @@ test.describe("touch review", () => {
             stackedApprove.y,
         );
         await page.setViewportSize({ width: 390, height: 844 });
-        await scope.tap();
-        await expect(
-            decision.getByLabel("Repository", { exact: true }),
-        ).toBeVisible();
-        await scope.tap();
-        await expect(
-            decision.getByLabel("Repository", { exact: true }),
-        ).toBeHidden();
         await entry.tap();
         const review = page.getByRole("region", {
             name: "Changes",
@@ -952,7 +943,7 @@ for (const width of [1440, 390]) {
         ).toBeVisible();
         await expect(
             page.getByText("Add repository", { exact: true }),
-        ).toBeVisible();
+        ).toHaveCount(0);
         await expect(
             page.getByRole("button", { name: "Run", exact: true }),
         ).toBeVisible();

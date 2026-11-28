@@ -138,9 +138,9 @@ Work PVCs.
 - **Slack.** Connect or relink the installation, link an external identity, submit
   a message in a linked thread, and confirm Work and replies appear once. Reply
   in that thread and confirm it reaches the existing conversation.
-- **GitHub.** Connect the account, select an accessible test repository, complete
-  repository setup and approval, and confirm a Work repository operation completes
-  with its recorded result.
+- **GitHub.** Connect the account, add an accessible test repository as a project,
+  and run Work from its board. Review the local checkpoint, open a draft PR, and
+  confirm GitHub reports the recorded commit.
 - **ChatGPT.** Connect the ChatGPT/Codex account, select a model, submit Work,
   answer an attention request, and confirm completion and history. Restart
   Goblin during queued Work and confirm recovery. Reconcile uncertain execution
@@ -319,6 +319,11 @@ GitHub values. HTTP exposes bigint IDs as decimal strings. Entity types are sing
 collections plural: `WorkItem` maps to `work_item`, and `WorkItems` is a DbSet. The Work
 history sequence `work_event_id_seq` has no table.
 
+Each GitHub project uses a `github_repository` row. `project_base_branch` stores an
+optional override, and the indexed `work_item.repository_id` assigns Work to that
+project. For owner publication from result review, `repository_operation.checkpoint_id`
+ties the recorded push or draft PR to the saved checkpoint.
+
 The [SQL baseline](../backend/database/migrations/0001_initial.sql) lists every table.
 Wolverine tables keep their library names (`wolverine_` prefix) and key types, and the
 baseline DDL must match Wolverine's own SQL because startup uses `AutoCreate.None`.
@@ -346,6 +351,12 @@ never allow deleting Work PVCs or unrelated installation data. After recreating 
 database, review the new volume and CA identities, remove the stale client profiles, and
 reconnect. **After production:** keep applied files unchanged and add higher-numbered
 migrations.
+
+When keeping a WSL installation running, use a separate disposable database for schema
+verification and scaffolding. A second k3s installation needs an independent network
+namespace. Check it before running the installer, since WSL distributions on the same
+host can share one namespace and the cluster's ports. A local VM provides a separate
+network stack.
 
 Use LF line endings and plain SQL without `psql` commands or explicit `BEGIN` /`COMMIT`.
 Operations that cannot run in a transaction, such as `CREATE INDEX CONCURRENTLY`, need a
