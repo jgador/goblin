@@ -18,15 +18,15 @@ public sealed class GitRepositoryAuthorizationTests
             Login = "owner",
             GitRepositoryId = 22,
             BaseBranch = "develop",
-            Branch = $"goblin/1/{id}",
-            PolicyVersion = 2,
+            Branch = "goblin/work-1",
+            AttemptId = id,
             AllowPush = push,
             AllowPullRequest = pr
         }));
 
     private static WorkItem Ready()
     {
-        var work = new WorkItem(1, "Fix owner/repo", Now);
+        var work = new WorkItem(1, "Fix owner/repo", Now, "Test work");
         work.Assign(1, Now);
         return work;
     }
@@ -50,14 +50,14 @@ public sealed class GitRepositoryAuthorizationTests
 
     [Theory]
     [InlineData(1)]
-    [InlineData(3)]
+    [InlineData(2)]
     public void RestoredUnsupportedPolicyCannotClaimEvenWithMatchingApproval(int policyVersion)
     {
         WorkItem work = Ready();
         work.QueueExecution(10, Target(10), Now);
         work.AuthorizeGitRepository(10, Target(10), Now);
         string state = JsonSerializer.Serialize(work.Snapshot())
-            .Replace("\"PolicyVersion\":2", $"\"PolicyVersion\":{policyVersion}", StringComparison.Ordinal);
+            .Replace("\"PolicyVersion\":3", $"\"PolicyVersion\":{policyVersion}", StringComparison.Ordinal);
         work = WorkItem.Restore(JsonSerializer.Deserialize<WorkSnapshot>(state)!);
         Assert.False(work.TryClaimExecution(10, 100, "sandbox", Now));
         Assert.Equal(AttemptStatus.Queued, work.CurrentAttempt!.Status);
@@ -123,5 +123,24 @@ public sealed class GitRepositoryAuthorizationTests
             grant.Authorize(1, 10, "owner/repo", "owner/repo", grant.Branch, GitRepositoryOperationNames.Parse(operation));
         grant = Target(10, true).GitRepository!.Grant!;
         Assert.Throws<WorkRuleException>(() => grant.Authorize(1, 10, "owner/repo", "owner/repo", grant.Branch, GitRepositoryOperationKind.PullRequest));
+    }
+
+    [Fact]
+    public void RemoteOperationsRequireTheSavedExplicitApproval()
+    {
+        WorkItem work = Ready();
+        ExecutionTarget target = Target(10, push: true, pr: true);
+        work.PrepareGitRepositoryAuthorization(10, target, false, false, Now);
+        GitRepositoryGrant proposal = target.GitRepository!.Grant!;
+        Assert.False(proposal.PublishesChanges());
+        Assert.False(proposal.AllowsOperation(GitRepositoryOperationKind.PullRequest));
+        Assert.Throws<WorkRuleException>(() => work.AuthorizeGitRepository(10, target, Now, GitAuthorizationSource.EnabledRepository));
+        Assert.Throws<WorkRuleException>(() => work.AuthorizeGitRepository(10, target, Now, GitAuthorizationSource.PreviousRun));
+        Assert.Empty(work.Attempts);
+        work.AuthorizeGitRepository(10, target, Now);
+        GitRepositoryGrant grant = work.CurrentAttempt!.Target.GitRepository!.Grant!;
+        Assert.Equal(GitAuthorizationSource.ExplicitApproval, grant.AuthorizationSource);
+        Assert.True(grant.PublishesChanges());
+        Assert.True(grant.AllowsOperation(GitRepositoryOperationKind.PullRequest));
     }
 }

@@ -40,7 +40,9 @@ public static class SandboxWorker
             catch (IOException) { Emit(new(ObservationKind.Uncertain, Failure: FailureKind.HostUnavailable) { TurnNumber = attempt.TurnNumber }); return 1; }
             ExecutionObservation outcome;
             ExecutionSession? session = null;
-            string stage = "Restore";
+            var diagnostics = new WorkspaceRunJournal(prefix, attempt.TurnNumber, allocation);
+            await diagnostics.RecordAsync(WorkspaceRunEventKind.TurnClaimed);
+            await diagnostics.EnterAsync(WorkspaceRunStage.RestoreCheckout);
             try
             {
                 GitRepositoryChange gitRepository = attempt.Target.GitRepository!;
@@ -55,26 +57,29 @@ public static class SandboxWorker
                 await PrepareCheckoutAsync(checkout, environment, gitRepository);
                 string baseline = (await GitRepositoryProcess.RunAsync(checkout, environment, CancellationToken.None,
                     "rev-parse", "HEAD")).Trim();
-                stage = "Setup memory";
+                await diagnostics.RecordAsync(WorkspaceRunEventKind.RepositoryReady);
+                await diagnostics.EnterAsync(WorkspaceRunStage.ReadSetupMemory);
                 string setupEnvironment = GitRepositorySetupWorkspace.EnvironmentIdentity(input.SandboxImage ?? "unknown");
                 var setupWorkspace = new GitRepositorySetupWorkspace(checkout, environment);
                 GitRepositorySetupMemory[] memories = await setupWorkspace.SelectAsync(await GitRepositoryClient.SetupMemoryAsync(attempt.Id), setupEnvironment, CancellationToken.None);
-                stage = "Runtime";
+                await diagnostics.EnterAsync(WorkspaceRunStage.RunCodex);
                 await using (var codex = new CodexClient(new() { Home = home, CodexHome = codexHome, Workspace = checkout, Command = "codex", GitRepositoryExecution = true }))
                 {
-                    outcome = await new CodexWorkRunner(codex).RunAsync(work, true, value =>
+                    outcome = await new CodexWorkRunner(codex).RunAsync(work, true, async value =>
                     {
+                        bool started = session is null && value.Session is not null;
                         session = value.Session ?? session;
                         Console.WriteLine("GOBLIN_PROGRESS " + JsonSerializer.Serialize(value with { TurnNumber = attempt.TurnNumber }, ExecutionFiles.Json));
-                        return Task.CompletedTask;
+                        if (started) await diagnostics.RecordAsync(WorkspaceRunEventKind.RuntimeStarted);
                     }, CancellationToken.None, memories);
                 }
-                stage = "Setup verification";
+                await diagnostics.RecordAsync(WorkspaceRunEventKind.RuntimeReturned);
+                await diagnostics.EnterAsync(WorkspaceRunStage.VerifySetup);
                 VerifiedGitRepositorySetup[] observations = await setupWorkspace.VerifyAsync(outcome.Setup ?? [], CancellationToken.None);
                 // Candidate commands are private worker data, not Work messages,
                 // Kubernetes logs, or runtime progress exposed to the user.
                 outcome = outcome with { Setup = null };
-                stage = "Checkpoint";
+                await diagnostics.EnterAsync(WorkspaceRunStage.PrepareCheckpoint);
                 WorkspaceFiles.EnsureQuiescent();
                 await GitRepositoryProcess.RunAsync(checkout, environment, CancellationToken.None, "add", "--all");
                 if (!string.IsNullOrWhiteSpace(await GitRepositoryProcess.RunAsync(checkout, environment,
@@ -82,19 +87,25 @@ public static class SandboxWorker
                     await GitRepositoryProcess.RunAsync(checkout, environment, CancellationToken.None,
                         "commit", "-m", CommitMessage(work.Id, gitRepository));
                 bool publish = gitRepository.Grant!.PublishesChanges();
-                stage = publish ? "Publish" : "Verify local Git checkpoint";
+                await diagnostics.EnterAsync(publish ? WorkspaceRunStage.PublishBranch : WorkspaceRunStage.VerifyLocalCheckpoint);
                 string? artifact = await GitRepositoryClient.SubmitAsync(attempt.Id, branch, checkout, publish ? GitRepositoryOperationKind.Publish : GitRepositoryOperationKind.Checkpoint);
-                if (gitRepository.Grant.AllowPullRequest && outcome.Kind == ObservationKind.Result)
+                if (publish) await diagnostics.RecordAsync(WorkspaceRunEventKind.BranchPublished);
+                if (gitRepository.Grant.AllowsOperation(GitRepositoryOperationKind.PullRequest) && outcome.Kind == ObservationKind.Result)
+                {
+                    await diagnostics.EnterAsync(WorkspaceRunStage.CreateDraftPullRequest);
                     artifact = await GitRepositoryClient.SubmitAsync(attempt.Id, branch, checkout, GitRepositoryOperationKind.PullRequest);
+                    await diagnostics.RecordAsync(WorkspaceRunEventKind.DraftPullRequestCreated);
+                }
                 string commit = (await GitRepositoryProcess.RunAsync(checkout, environment, CancellationToken.None,
                     "rev-parse", "HEAD")).Trim();
                 await GitRepositoryProcess.WriteOutputAsync(checkout, environment, Path.Combine(state, "changes.patch"),
                     CancellationToken.None, "diff", baseline, commit);
-                stage = "Git checkpoint";
+                await diagnostics.EnterAsync(WorkspaceRunStage.RecordCheckpoint);
                 WorkspaceCheckpoint saved = await GitRepositoryClient.SaveCheckpointAsync(work, commit);
+                await diagnostics.RecordAsync(WorkspaceRunEventKind.CheckpointSaved);
                 if (observations.Length > 0)
                 {
-                    stage = "Save setup memory";
+                    await diagnostics.EnterAsync(WorkspaceRunStage.SaveSetupMemory);
                     await GitRepositoryClient.SaveSetupMemoryAsync(attempt.Id, new(attempt.TurnNumber, saved.Id, setupEnvironment, observations));
                 }
                 outcome = outcome with { CheckpointId = saved.Id, ArtifactReference = artifact };
@@ -102,8 +113,7 @@ public static class SandboxWorker
             catch (TimeoutException) { outcome = new(ObservationKind.Failed, session, Failure: FailureKind.TimedOut); }
             catch { outcome = new(ObservationKind.Failed, session, Failure: FailureKind.ExecutionFailed); }
             outcome = outcome with { TurnNumber = attempt.TurnNumber };
-            if (outcome.Kind is ObservationKind.Failed or ObservationKind.Uncertain)
-                await ExecutionFiles.WriteAsync(prefix + ".failure.json", new { stage, failure = outcome.Failure });
+            await diagnostics.FinishAsync(outcome.Kind, outcome.Failure);
             await ExecutionFiles.WriteAsync(prefix + ".result.json", outcome);
             Emit(outcome);
             if (outcome.Kind != ObservationKind.Paused || outcome.ReleaseWorkspace) return 0;
@@ -124,8 +134,8 @@ public static class SandboxWorker
         }
     }
 
-    public static string ClaimPrefix(string state, long attemptId, int turnNumber) => Path.Combine(state,
-        "attempt-" + attemptId.ToString(CultureInfo.InvariantCulture) + "-turn-" + turnNumber.ToString(CultureInfo.InvariantCulture));
+    public static string ClaimPrefix(string state, long attemptId, int turnNumber) =>
+        WorkspaceRunDiagnostics.Prefix(state, attemptId, turnNumber);
 
     public static string CommitMessage(long workId, GitRepositoryChange repository) =>
         "Goblin Work " + workId.ToString(CultureInfo.InvariantCulture) +

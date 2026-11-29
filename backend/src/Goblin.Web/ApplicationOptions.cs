@@ -23,6 +23,7 @@ public sealed class ApplicationOptions
     public bool EnableWork { get; init; }
     public bool EnableChatGpt { get; init; }
     public IExecutionHost? ExecutionHost { get; init; }
+    public IGitRepositoryRemote? GitRepositoryRemote { get; init; }
     public string GitHubCommand { get; init; } = "gh";
     public string? HeadlampUrl { get; init; }
     public string? VictoriaLogsUrl { get; init; }

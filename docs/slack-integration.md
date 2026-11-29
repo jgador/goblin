@@ -102,9 +102,13 @@ execution decisions stay in the local application. See
 
 ## Conversations, durability, and visibility
 
-A new DM or mention thread creates a conversation and Work and starts it. A reply in the
-thread answers the pending input question if there is one; otherwise it adds context.
-Naming an enabled repository can start isolated repository execution. Slack cannot
+A new DM or mention thread uses the connected Codex account to title the Work, saves the
+original request or question as its **Description**, and starts execution.
+If Goblin cannot generate a title, Slack asks the user to send the request again.
+A reply in an existing thread answers the pending input question if there is one,
+or adds context.
+Naming an enabled project repository can start isolated repository execution and
+place the Work on that project's board. Slack cannot
 enable repositories, approve results, or retry failed Work; ordinary text such as `yes`
 never approves repository access. Messages longer than 4,000 characters, after removing
 the `@goblin` mention, are acknowledged to Slack and ignored: Goblin saves nothing and

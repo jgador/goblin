@@ -49,7 +49,8 @@ public enum FailureKind
     RuntimeDisconnected,
     CancellationFailed,
     CleanupFailed,
-    StorageUnavailable
+    StorageUnavailable,
+    WorkspaceCapacityReached
 }
 
 public enum WorkEventKind
@@ -82,7 +83,13 @@ public enum WorkEventKind
     GitRepositoryRequested,
     GitRepositoryAuthorized,
     GitRepositoryDenied,
-    GitRepositoryAuthorizationInvalidated
+    GitRepositoryAuthorizationInvalidated,
+    Renamed,
+    ReconciliationRequested,
+    ReconciliationChecked,
+    CheckpointPublicationRequested,
+    CheckpointPublicationFailed,
+    CheckpointPublicationUncertain
 }
 
 public enum WorkRule
@@ -94,7 +101,8 @@ public enum WorkRule
     AttemptNotCurrent,
     OwnershipMismatch,
     ReconciliationRequired,
-    DecisionNotCurrent
+    DecisionNotCurrent,
+    InvalidTitle
 }
 
 // These errors express product rules; the HTTP adapter chooses status codes.
@@ -215,27 +223,32 @@ public sealed record GitRepositoryGrant
     public long GitRepositoryId { get; init; }
     public string BaseBranch { get; init; } = null!;
     public string Branch { get; init; } = null!;
-    public int PolicyVersion { get; init; } = 2;
+    public long? AttemptId { get; init; }
+    public int PolicyVersion { get; init; } = 3;
     public bool AllowPush { get; init; }
     public bool AllowPullRequest { get; init; }
+    public GitAuthorizationSource? AuthorizationSource { get; init; }
 
-    public bool HasSupportedPolicy() => PolicyVersion == 2;
+    public static string WorkBranch(long workId) => FormattableString.Invariant($"goblin/work-{workId}");
 
-    public bool PublishesChanges() => HasSupportedPolicy() && AllowPush;
+    public bool HasSupportedPolicy() => PolicyVersion == 3;
+
+    public bool PublishesChanges() => HasSupportedPolicy() && AllowPush &&
+        AuthorizationSource == GitAuthorizationSource.ExplicitApproval;
 
     public bool AllowsOperation(GitRepositoryOperationKind operation) =>
         Enum.IsDefined(operation) && HasSupportedPolicy() &&
         operation switch
         {
-            GitRepositoryOperationKind.Publish => AllowPush,
-            GitRepositoryOperationKind.PullRequest => AllowPush && AllowPullRequest,
+            GitRepositoryOperationKind.Publish => PublishesChanges(),
+            GitRepositoryOperationKind.PullRequest => PublishesChanges() && AllowPullRequest,
             _ => true
         };
 
     public void Authorize(long workId, long attemptId, string gitRepository, string requestedGitRepository, string branch, GitRepositoryOperationKind operation)
     {
-        if (ConnectionId <= 0 || string.IsNullOrWhiteSpace(Generation) ||
-            Branch != $"goblin/{workId}/{attemptId}" || branch != Branch || Branch == BaseBranch ||
+        if (workId <= 0 || attemptId <= 0 || AttemptId != attemptId || ConnectionId <= 0 || string.IsNullOrWhiteSpace(Generation) ||
+            Branch != WorkBranch(workId) || branch != Branch || Branch == BaseBranch ||
             !string.Equals(gitRepository, requestedGitRepository, StringComparison.OrdinalIgnoreCase) ||
             !AllowsOperation(operation))
             throw new WorkRuleException(WorkRule.OwnershipMismatch);

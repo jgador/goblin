@@ -290,6 +290,10 @@ public sealed class GitRepositoryGrant
     [JsonPropertyName("allowPullRequest")]
     public bool AllowPullRequest { get; init; }
 
+    [JsonPropertyName("authorizationSource")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Goblin.Core.Work.GitAuthorizationSource? AuthorizationSource { get; init; }
+
     public static GitRepositoryGrant From(Goblin.Core.Work.GitRepositoryGrant value) =>
         new()
         {
@@ -302,7 +306,8 @@ public sealed class GitRepositoryGrant
             Branch = value.Branch,
             PolicyVersion = value.PolicyVersion,
             AllowPush = value.AllowPush,
-            AllowPullRequest = value.AllowPullRequest
+            AllowPullRequest = value.AllowPullRequest,
+            AuthorizationSource = value.AuthorizationSource
         };
 
     public Goblin.Core.Work.GitRepositoryGrant ToCore() =>
@@ -317,7 +322,8 @@ public sealed class GitRepositoryGrant
             Branch = Branch,
             PolicyVersion = PolicyVersion,
             AllowPush = AllowPush,
-            AllowPullRequest = AllowPullRequest
+            AllowPullRequest = AllowPullRequest,
+            AuthorizationSource = AuthorizationSource
         };
 }
 

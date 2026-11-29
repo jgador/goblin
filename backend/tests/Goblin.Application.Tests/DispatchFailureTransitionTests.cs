@@ -59,6 +59,17 @@ public sealed class DispatchFailureTransitionTests
     }
 
     [Fact]
+    public void WorkspaceCapacityRemainsTheFailureAfterReconciliationConfirmsTheStop()
+    {
+        WorkItem work = Active("starting");
+        Apply(work, FailureKind.WorkspaceCapacityReached);
+        work.ConfirmExecutionStopped(3, 5, Now.AddMinutes(2));
+        Assert.Equal(AttentionReason.Failure, work.Attention!.Reason);
+        Assert.Equal(FailureKind.WorkspaceCapacityReached, work.Attention.Failure);
+        Assert.Equal(AttemptStatus.Failed, Assert.Single(work.Attempts).Status);
+    }
+
+    [Fact]
     public void StaleAttemptAndTurnEvidenceCannotChangeCurrentExecution()
     {
         WorkItem work = Active("running");
@@ -90,7 +101,7 @@ public sealed class DispatchFailureTransitionTests
 
     private static WorkItem Queued()
     {
-        var work = new WorkItem(1, "Inspect production", Now);
+        var work = new WorkItem(1, "Inspect production", Now, "Test work");
         work.Assign(2, Now);
         work.QueueExecution(3, new("codex", 4), Now);
         return work;

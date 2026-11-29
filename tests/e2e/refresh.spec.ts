@@ -1,4 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
+import {
+    refreshIntervalControl,
+    refreshWorkspace,
+} from "../support/workspace-refresh.js";
 
 async function home(page: Page) {
     const now = new Date("2026-09-23T00:00:00Z");
@@ -7,7 +11,8 @@ async function home(page: Page) {
     const state = {
         authenticated: true,
         workUnavailable: false,
-        objective: "Existing work",
+        description: "Existing work",
+        status: "NeedsAttention",
         connectionName: "Codex",
         availability: "Disconnected",
         connectionWait: null as Promise<void> | null,
@@ -32,8 +37,9 @@ async function home(page: Page) {
                     version: "1",
                     work: {
                         id: "1",
-                        objective: state.objective,
-                        status: "Ready",
+                        title: state.description,
+                        description: state.description,
+                        status: state.status,
                         attempts: [],
                         history: [],
                         decisions: [],
@@ -45,6 +51,7 @@ async function home(page: Page) {
             "/api/connections": [
                 {
                     id: "1",
+                    runtime: "codex",
                     name: state.connectionName,
                     availability: state.availability,
                 },
@@ -54,8 +61,10 @@ async function home(page: Page) {
         await route.fulfill({ json: data[path] ?? [] });
     });
     await page.goto("/?new=work");
-    await expect(page.locator(".work-title")).toHaveText(state.objective);
-    await expect(page.locator(".connection-nudge")).toBeVisible();
+    await expect(page.locator(".inbox-nav-count")).toHaveText("1");
+    await expect(
+        page.locator(".connection-nudge").getByRole("status"),
+    ).toHaveText("Codex is not connected.");
     return state;
 }
 
@@ -108,9 +117,7 @@ for (const authenticated of [false, true]) {
             await page.clock.runFor(3000);
             await expect(
                 page.getByRole("heading", {
-                    name: authenticated
-                        ? "What should we work on?"
-                        : "Open your workspace",
+                    name: authenticated ? "Work inbox" : "Open your workspace",
                     exact: true,
                 }),
             ).toBeVisible();
@@ -135,7 +142,7 @@ test("a session connection gap preserves the workspace draft and clears its reco
     page,
 }) => {
     await home(page);
-    const draft = page.getByPlaceholder("Describe the intended outcome…");
+    const draft = page.getByPlaceholder("Describe the work");
     await draft.fill("Keep my draft while reconnecting");
     await page.route("**/api/session", (route) =>
         route.abort("connectionfailed"),
@@ -168,16 +175,20 @@ for (const viewport of [
             const state = await home(page);
             const errors: string[] = [];
             page.on("pageerror", (error) => errors.push(error.message));
-            const draft = page.getByPlaceholder(
-                "Describe the intended outcome…",
+            const draft = page.getByPlaceholder("Describe the work");
+            const emptyHeight = await draft.evaluate(
+                (element: HTMLTextAreaElement) => element.offsetHeight,
             );
             const text = Array.from(
                 { length: 20 },
                 (_, i) => `Draft line ${i}`,
             ).join("\n");
             await draft.fill(text);
+            const expandedHeight = await draft.evaluate(
+                (element: HTMLTextAreaElement) => element.offsetHeight,
+            );
+            expect(expandedHeight).toBeGreaterThan(emptyHeight);
             await draft.evaluate((element: HTMLTextAreaElement) => {
-                element.style.height = "128px";
                 element.setSelectionRange(5, 18);
                 element.scrollTop = 50;
             });
@@ -198,34 +209,26 @@ for (const viewport of [
                 homeElement.elementHandle(),
                 page.locator("#home-title").elementHandle(),
                 draft.elementHandle(),
-                page
-                    .getByRole("button", { name: "Refresh", exact: true })
-                    .elementHandle(),
+                refreshIntervalControl(page).elementHandle(),
             ]);
             let release = () => {};
             state.connectionWait = new Promise<void>((resolve) => {
                 release = resolve;
             });
-            state.objective = "New server state";
-            if (mode === "manual")
-                await page
-                    .getByRole("button", { name: "Refresh", exact: true })
-                    .click();
+            state.status = "Ready";
+            if (mode === "manual") await refreshWorkspace(page);
             else await page.clock.runFor(3000);
 
             // Work finishes first; connection checks must not hide the existing
             // prompt or recenter the home while their response is outstanding.
-            await expect(page.locator(".work-title")).toHaveText(
-                state.objective,
-            );
+            await expect(page.locator(".inbox-nav-count")).toHaveCount(0);
             await expect(page.locator(".connection-nudge")).toBeVisible();
             expect(await page.locator(".home-content").boundingBox()).toEqual(
                 contentBounds,
             );
-            state.connectionName = "Updated provider";
             release();
             await expect(page.locator(".connection-choice")).toHaveText(
-                "Updated provider",
+                "Codex",
             );
 
             for (const element of retained)
@@ -238,17 +241,14 @@ for (const viewport of [
                     element.selectionStart,
                     element.selectionEnd,
                     element.scrollTop,
-                    element.style.height,
+                    element.offsetHeight,
                 ]),
-            ).toEqual([5, 18, replyScroll, "128px"]);
+            ).toEqual([5, 18, replyScroll, expandedHeight]);
             expect(
                 await homeElement.evaluate((element) => element.scrollTop),
             ).toBe(scroll);
             if (mode === "background") await expect(draft).toBeFocused();
-            else
-                await expect(
-                    page.getByRole("button", { name: "Refresh", exact: true }),
-                ).toBeFocused();
+            else await expect(refreshIntervalControl(page)).toBeFocused();
             expect(errors).toEqual([]);
         });
     }
@@ -259,19 +259,35 @@ test("home refresh applies connection changes, reports failures, and clears a lo
 }) => {
     const state = await home(page);
     const retained = await page.locator(".home").elementHandle();
-    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
     const create = page.getByRole("button", {
         name: "Create work",
         exact: true,
     });
-    state.objective = "Connection updated";
+    const notice = page.locator(".connection-nudge");
+    await page.route(
+        "**/api/connections",
+        (route) => route.fulfill({ status: 503, json: { error: {} } }),
+        { times: 1 },
+    );
+    await refreshWorkspace(page);
+    await expect(notice.getByRole("status")).toHaveText(
+        "Codex · Status unavailable",
+    );
+    await expect(
+        notice.getByRole("link", { name: "Connect Codex" }),
+    ).toHaveCount(0);
+
+    await notice.getByRole("link", { name: "Open Codex settings" }).focus();
     state.availability = "Available";
-    await refresh.click();
-    await expect(page.locator(".work-title")).toHaveText(state.objective);
-    await expect(page.locator(".connection-nudge")).toBeHidden();
+    await page.clock.runFor(3000);
+    await expect(page.locator(".inbox-nav-count")).toHaveText("1");
+    await expect(notice).toBeHidden();
+    await expect(
+        page.getByRole("button", { name: "Codex connection", exact: true }),
+    ).toBeFocused();
 
     state.workUnavailable = true;
-    await refresh.click();
+    await refreshWorkspace(page);
     await expect(page.getByRole("alert")).toContainText(
         "Work could not be loaded",
     );
@@ -279,21 +295,154 @@ test("home refresh applies connection changes, reports failures, and clears a lo
     expect(await retained!.evaluate((node) => node.isConnected)).toBe(true);
 
     state.workUnavailable = false;
-    await refresh.click();
+    await refreshWorkspace(page);
     await expect(page.getByRole("alert")).toHaveCount(0);
-    await expect(create).toBeEnabled();
+    await expect(create).toBeDisabled();
     expect(await retained!.evaluate((node) => node.isConnected)).toBe(true);
 
-    await page
-        .getByPlaceholder("Describe the intended outcome…")
-        .fill("Private draft");
+    await page.getByPlaceholder("Describe the work").fill("Private draft");
+    await expect(create).toBeEnabled();
     state.authenticated = false;
-    await refresh.click();
+    await refreshWorkspace(page);
     await expect(
         page.getByRole("heading", { name: "Open your workspace" }),
     ).toBeVisible();
     await expect(page.locator(".home")).toHaveCount(0);
     await expect(page.getByText("Private draft")).toHaveCount(0);
+});
+
+test("the saved auto-refresh interval replaces the running timer and survives reload", async ({
+    page,
+}) => {
+    const state = await home(page);
+    const trigger = refreshIntervalControl(page);
+    const options = page.getByRole("group", { name: "Auto-refresh interval" });
+    const defaultOption = options.getByRole("radio", { name: "3 seconds" });
+    const slowerOption = options.getByRole("radio", { name: "10 seconds" });
+    const draft = page.getByPlaceholder("Describe the work");
+    await draft.fill("Keep my draft while changing the interval");
+    await expect(trigger).toHaveText("3s");
+    await trigger.press("Enter");
+    await expect(defaultOption).toBeChecked();
+    await page.keyboard.press("Tab");
+    await expect(defaultOption).toBeFocused();
+    await page.clock.runFor(1000);
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(slowerOption).toBeChecked();
+    await expect(slowerOption).toBeFocused();
+    await expect(trigger).toHaveText("10s");
+    await expect(draft).toHaveValue(
+        "Keep my draft while changing the interval",
+    );
+
+    let polls = 0;
+    page.on("request", (request) => {
+        if (new URL(request.url()).pathname === "/api/session") polls++;
+    });
+    state.status = "Ready";
+    await page.clock.runFor(9999);
+    expect(polls).toBe(0);
+    await page.clock.runFor(1);
+    await expect(page.locator(".inbox-nav-count")).toHaveCount(0);
+    expect(polls).toBe(1);
+    await expect(slowerOption).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(options).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    await page.reload();
+    await expect(trigger).toHaveText("10s");
+    await trigger.click();
+    await expect(slowerOption).toBeChecked();
+    state.status = "NeedsAttention";
+    await page.clock.runFor(3000);
+    await expect(page.locator(".inbox-nav-count")).toHaveCount(0);
+    await page.clock.runFor(7000);
+    await expect(page.locator(".inbox-nav-count")).toHaveText("1");
+});
+
+test("auto-refresh can be turned off and restored without disabling manual refresh", async ({
+    page,
+}) => {
+    const state = await home(page);
+    const trigger = refreshIntervalControl(page);
+    const off = page.getByRole("radio", { name: "Off", exact: true });
+    const count = page.locator(".inbox-nav-count");
+    await trigger.click();
+    await off.click();
+    await expect(off).toBeChecked();
+    await expect(trigger).toHaveText("Off");
+    await page.keyboard.press("Escape");
+
+    let checks = 0;
+    page.on("request", (request) => {
+        if (new URL(request.url()).pathname === "/api/session") checks++;
+    });
+    state.status = "Ready";
+    await page.clock.runFor(60_000);
+    await page.evaluate(() => {
+        window.dispatchEvent(new Event("online"));
+        document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(count).toHaveText("1");
+    expect(checks).toBe(0);
+
+    await refreshWorkspace(page);
+    await expect(count).toHaveCount(0);
+    expect(checks).toBe(1);
+
+    await page.route(
+        "**/api/session",
+        (route) => route.abort("connectionfailed"),
+        { times: 1 },
+    );
+    await page.reload();
+    await expect.poll(() => checks).toBe(2);
+    await expect(
+        page.getByRole("heading", { name: "Opening your workspace…" }),
+    ).toBeVisible();
+    const workAfterStartup = page.waitForResponse("**/api/work");
+    await page.clock.runFor(3000);
+    await expect(trigger).toHaveText("Off");
+    await workAfterStartup;
+    expect(checks).toBe(3);
+    await trigger.click();
+    await expect(off).toBeChecked();
+
+    state.status = "NeedsAttention";
+    await page.clock.runFor(60_000);
+    await expect(count).toHaveCount(0);
+    expect(checks).toBe(3);
+    await page.getByRole("radio", { name: "5 seconds", exact: true }).click();
+    await page.clock.runFor(5000);
+    await expect(count).toHaveText("1");
+    expect(checks).toBe(4);
+});
+
+test("a background refresh updates the open Codex menu in place", async ({
+    page,
+}) => {
+    const state = await home(page);
+    const codex = page.getByRole("button", {
+        name: "Codex connection",
+        exact: true,
+    });
+    await codex.press("Enter");
+    const menu = page.locator("#codex-connection-menu");
+    const status = menu.getByRole("status");
+    await expect(status).toHaveText("Not connected");
+    await expect(status).toBeVisible();
+
+    state.connectionName = "Updated provider";
+    state.availability = "Available";
+    await page.clock.runFor(3000);
+    await expect(status).toHaveText("Connected");
+    await expect(status).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Codex connection", exact: true }),
+    ).toBeFocused();
+    await expect(page).toHaveURL(/\?new=work$/);
 });
 
 test("a delayed Work read cannot restore private content after locking and unlocking", async ({
@@ -316,7 +465,8 @@ test("a delayed Work read cannot restore private content after locking and unloc
                 version: "1",
                 work: {
                     id: "1",
-                    objective: "Obsolete session work",
+                    title: "Obsolete session work",
+                    description: "Obsolete session work",
                     status: "Ready",
                     attempts: [],
                     history: [],
@@ -330,7 +480,7 @@ test("a delayed Work read cannot restore private content after locking and unloc
         await waiting;
         await route.fulfill({ json });
     });
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await refreshWorkspace(page);
     await intercepted;
     state.authenticated = false;
     await page.evaluate(() =>
@@ -341,16 +491,16 @@ test("a delayed Work read cannot restore private content after locking and unloc
     ).toBeVisible();
     delay = false;
     state.authenticated = true;
-    state.objective = "Current session work";
+    state.description = "Current session work";
     await page.getByLabel("Goblin password", { exact: true }).fill("a");
     await page
         .getByRole("button", { name: "Open workspace", exact: true })
         .click();
-    await expect(page.locator(".work-title")).toHaveText(state.objective);
+    await expect(page.locator(".inbox-nav-count")).toHaveText("1");
     release();
-    await expect(page.locator(".work-title")).toHaveText(state.objective);
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(page.locator(".work-title")).toHaveText(state.objective);
+    await expect(page.locator(".inbox-nav-count")).toHaveText("1");
+    await refreshWorkspace(page);
+    await expect(page.locator(".inbox-nav-count")).toHaveText("1");
 });
 
 test("a non-JSON unauthorized connection response locks the workspace immediately", async ({
@@ -364,7 +514,7 @@ test("a non-JSON unauthorized connection response locks the workspace immediatel
             body: "Unauthorized",
         }),
     );
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await refreshWorkspace(page);
     await expect(
         page.getByRole("heading", { name: "Open your workspace" }),
     ).toBeVisible();

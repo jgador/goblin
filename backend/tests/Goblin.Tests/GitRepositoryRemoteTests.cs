@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -33,7 +34,18 @@ public sealed class GitRepositoryRemoteTests
             var account = new GitRepositoryAccount("generation", "42", "owner");
             await File.WriteAllTextAsync(Path.Combine(profile, "active", "account.json"), JsonSerializer.Serialize(account, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
             string cli = Path.Combine(root, "fake-gh");
-            await File.WriteAllTextAsync(cli, "#!/bin/sh\nif [ \"$2\" = user ]; then printf '{\"id\":42,\"login\":\"owner\"}'; else printf '{\"id\":22,\"full_name\":\"owner/repo\",\"default_branch\":\"main\",\"permissions\":{\"push\":true}}'; fi\n");
+            await File.WriteAllTextAsync(cli, """
+                #!/bin/sh
+                case "$2" in
+                    user) printf '{"id":42,"login":"owner"}';;
+                    repos/owner/repo) printf '{"id":22,"full_name":"owner/repo","default_branch":"main","permissions":{"push":true}}';;
+                    repos/owner/repo/pulls?state=open*) cat "$GH_CONFIG_DIR/draft-list.json";;
+                    --method)
+                        [ "$3" = POST ] && [ "$4" = repos/owner/repo/pulls ] && [ "${14}" = draft=true ] || exit 1
+                        cat "$GH_CONFIG_DIR/draft-created.json";;
+                    *) exit 1;;
+                esac
+                """);
             File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             using var github = new GitHubConnection(profile, cli);
             var remote = new GitHubRepositoryRemote(github, origin);
@@ -45,12 +57,14 @@ public sealed class GitRepositoryRemoteTests
                 Login = "owner",
                 GitRepositoryId = 22,
                 BaseBranch = "main",
-                Branch = "goblin/1/2",
+                Branch = "goblin/work-1",
+                AttemptId = 2,
                 AllowPush = true,
-                AllowPullRequest = true
+                AllowPullRequest = true,
+                AuthorizationSource = GitAuthorizationSource.ExplicitApproval
             });
             await remote.PrepareAsync(gitRepository, broker, null, default);
-            await Git(root, "clone", "--branch", "goblin/1/2", Path.Combine(broker, "input.bundle"), sandbox);
+            await Git(root, "clone", "--branch", "goblin/work-1", Path.Combine(broker, "input.bundle"), sandbox);
             await Git(sandbox, "config", "user.name", "Goblin"); await Git(sandbox, "config", "user.email", "goblin@example.test");
             await File.WriteAllTextAsync(Path.Combine(sandbox, "hello.txt"), "changed");
             await Git(sandbox, "add", "."); await Git(sandbox, "commit", "-m", "Change");
@@ -59,38 +73,65 @@ public sealed class GitRepositoryRemoteTests
             await File.WriteAllTextAsync(hook, "#!/bin/sh\ntouch '" + Path.Combine(root, "hook-ran") + "'\n");
             File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             string bundle = Path.Combine(root, "changes.bundle");
-            await Git(sandbox, "bundle", "create", bundle, "refs/heads/goblin/1/2");
+            await Git(sandbox, "bundle", "create", bundle, "refs/heads/goblin/work-1");
             string commit = await remote.InspectBundleAsync(gitRepository, broker, bundle, default);
             Assert.Equal(changed, commit);
+            Assert.Equal(initial, await remote.ResolveBaseAsync(gitRepository, broker, default));
+            Assert.StartsWith("From " + commit + " ", Encoding.UTF8.GetString(await remote.FormatPatchAsync(broker, initial, commit, default)));
             var local = new GitRepositoryChange(gitRepository.GitRepository, gitRepository.GitAuthorName, gitRepository.GitAuthorEmail,
                 gitRepository.Grant! with { AllowPush = false, AllowPullRequest = false });
             Assert.Equal(commit, await remote.InspectBundleAsync(local, broker, bundle, default));
             await Assert.ThrowsAsync<GitHubFailure>(() => remote.ExecuteAsync(local, broker, GitRepositoryOperationKind.Publish, commit, default));
             await Assert.ThrowsAsync<GitHubFailure>(() => remote.ExecuteAsync(local, broker, GitRepositoryOperationKind.PullRequest, commit, default));
-            Assert.DoesNotContain("goblin/1/2", await Git(origin, "for-each-ref", "--format=%(refname)"));
+            Assert.DoesNotContain("goblin/work-1", await Git(origin, "for-each-ref", "--format=%(refname)"));
+            Assert.Null(await remote.ReconcileAsync(gitRepository, broker, GitRepositoryOperationKind.Publish, commit, default));
+            var unavailable = new GitHubRepositoryRemote(github, Path.Combine(root, "missing-origin.git"));
+            await Assert.ThrowsAsync<GitHubFailure>(() => unavailable.ReconcileAsync(gitRepository, broker, GitRepositoryOperationKind.Publish, commit, default));
+            // A branch created after the absence check must invalidate the empty lease.
+            await Git(origin, "update-ref", "refs/heads/goblin/work-1", initial);
+            await Assert.ThrowsAsync<GitHubFailure>(() => remote.ExecuteAsync(gitRepository, broker, GitRepositoryOperationKind.Publish, commit, default));
+            Assert.Equal(initial, await Git(origin, "rev-parse", "goblin/work-1"));
+            await Git(origin, "update-ref", "-d", "refs/heads/goblin/work-1");
             await remote.ExecuteAsync(gitRepository, broker, GitRepositoryOperationKind.Publish, commit, default);
             Assert.Equal(initial, await Git(origin, "rev-parse", "main"));
-            Assert.Equal(changed, await Git(origin, "rev-parse", "goblin/1/2"));
+            Assert.Equal(changed, await Git(origin, "rev-parse", "goblin/work-1"));
             Assert.False(File.Exists(Path.Combine(root, "hook-ran")));
             Assert.NotNull(await remote.ReconcileAsync(gitRepository, broker, GitRepositoryOperationKind.Publish, commit, default));
+            string draftList = Path.Combine(profile, "active", "draft-list.json");
+            const string draftUrl = "https://github.com/owner/repo/pull/2";
+            await File.WriteAllTextAsync(draftList, $$$"""
+                [{"html_url":"https://github.com/owner/repo/pull/1","state":"closed","draft":true,"head":{"sha":"{{{commit}}}"}},
+                 {"html_url":"https://github.com/owner/repo/pull/1","state":"open","draft":true,"head":{"sha":"{{{initial}}}"}}]
+                """);
+            Assert.Null(await remote.ReconcileAsync(gitRepository, broker, GitRepositoryOperationKind.PullRequest, commit, default));
+            string draft = $$$"""
+                {"html_url":"{{{draftUrl}}}","state":"open","draft":true,"head":{"sha":"{{{commit}}}"}}
+                """;
+            await File.WriteAllTextAsync(Path.Combine(profile, "active", "draft-created.json"), draft);
+            Assert.Equal(draftUrl, (await remote.ExecuteAsync(gitRepository, broker, GitRepositoryOperationKind.PullRequest, commit, default)).Url);
+            await File.WriteAllTextAsync(draftList, "[" + draft + "]");
+            Assert.Equal(draftUrl, (await remote.ReconcileAsync(gitRepository, broker, GitRepositoryOperationKind.PullRequest, commit, default))?.Url);
             // A resumed published attempt needs its confirmed remote head for the next lease.
             Directory.Delete(broker, true);
-            await remote.PrepareCheckpointAsync(gitRepository, broker,
-                new()
-                {
-                    Id = 1,
-                    WorkId = 1,
-                    AttemptId = 2,
-                    TurnNumber = 1,
-                    WorkspaceNumber = 1,
-                    GitRepository = gitRepository.GitRepository,
-                    Branch = gitRepository.Grant!.Branch,
-                    CommitSha = commit,
-                    CreatedAt = DateTimeOffset.UtcNow
-                }, default);
+            await remote.PrepareAsync(gitRepository, broker, commit, default);
             await remote.InspectBundleAsync(gitRepository, broker, bundle, default);
             await remote.ExecuteAsync(gitRepository, broker, GitRepositoryOperationKind.Publish, commit, default);
             await Assert.ThrowsAsync<GitHubFailure>(() => remote.ExecuteAsync(gitRepository, broker, (GitRepositoryOperationKind)99, commit, default));
+            await File.WriteAllBytesAsync(Path.Combine(sandbox, "data.bin"), [0, 7, 9, 0]);
+            await Git(sandbox, "add", "data.bin");
+            await Git(sandbox, "commit", "-m", "Add binary data");
+            await Git(sandbox, "bundle", "create", bundle, "refs/heads/goblin/work-1");
+            string latest = await remote.InspectBundleAsync(gitRepository, broker, bundle, default);
+            string tree = await Git(sandbox, "rev-parse", "HEAD^{tree}");
+            byte[] cumulative = await remote.FormatPatchAsync(broker, initial, latest, default);
+            Assert.Contains("Subject: [PATCH] Goblin Work review", Encoding.UTF8.GetString(cumulative));
+            Assert.Empty(await remote.FormatPatchAsync(broker, latest, latest, default));
+            string patch = Path.Combine(root, "review.patch");
+            await File.WriteAllBytesAsync(patch, cumulative);
+            await Git(sandbox, "checkout", "--detach", initial);
+            await Git(sandbox, "am", patch);
+            Assert.Equal(tree, await Git(sandbox, "rev-parse", "HEAD^{tree}"));
+            await Git(sandbox, "checkout", "goblin/work-1");
             await Git(sandbox, "checkout", "-b", "wrong-branch");
             await Git(sandbox, "bundle", "create", Path.Combine(root, "wrong.bundle"), "refs/heads/wrong-branch");
             await Assert.ThrowsAsync<GitHubFailure>(() => remote.InspectBundleAsync(gitRepository, broker, Path.Combine(root, "wrong.bundle"), default));

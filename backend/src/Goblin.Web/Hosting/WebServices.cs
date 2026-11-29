@@ -73,6 +73,7 @@ internal static class WebServices
         builder.Services.AddSingleton(services => new Authentication(services.GetRequiredService<CodexClient>(),
             options.VerifyApiKey ?? services.GetRequiredService<ApiKeyVerifier>().VerifyAsync, options.PromptTimeout));
         builder.Services.AddSingleton<ICodexAuthentication>(services => services.GetRequiredService<Authentication>());
+        builder.Services.AddSingleton<IWorkTitleGenerator>(services => services.GetRequiredService<Authentication>());
         builder.Services.AddSingleton(services => options.EnableWork
             ? new ConnectionService(services.GetRequiredService<ICodexAuthentication>(),
                 services.GetRequiredService<ConnectionStore>(), services.GetRequiredService<ModelCatalogStore>())
@@ -118,12 +119,14 @@ internal static class WebServices
         builder.Services.AddWorkApplication();
         WorkspaceLimits workspaceLimits = configuration.WorkspaceLimits;
         builder.Services.AddSingleton(workspaceLimits);
+        builder.Services.AddSingleton(new WorkPatchFiles(Path.Combine(workspace.DataDirectory, "work-diffs")));
         builder.Services.AddSingleton<WorkspaceCheckpoints>();
         builder.Services.AddSingleton<IWorkspaceCheckpoints>(services => services.GetRequiredService<WorkspaceCheckpoints>());
         IExecutionHost executionHost = new LocalTextHost(new(
             Path.Combine(workspace.DataDirectory, "executions"), workspace.CodexHome, runtimeOptions.Command,
             typeof(GoblinApplication).Assembly.Location));
-        builder.Services.AddSingleton<IGitRepositoryRemote, GitHubRepositoryRemote>();
+        builder.Services.AddSingleton<IGitRepositoryRemote>(services => options.GitRepositoryRemote ??
+            new GitHubRepositoryRemote(services.GetRequiredService<GitHubConnection>()));
         builder.Services.AddSingleton<IGitRepositoryCatalog>(services => services.GetRequiredService<GitHubConnection>());
         builder.Services.AddSingleton(new GitRepositoryBrokerOptions(Path.Combine(workspace.DataDirectory, "repositories")));
         builder.Services.AddSingleton<GitRepositoryBroker>();
@@ -140,7 +143,9 @@ internal static class WebServices
                 MemoryLimit = configuration.SandboxMemoryLimit
             };
             builder.Services.AddSingleton(sandboxOptions);
-            builder.Services.AddSingleton<IInspectionHost, InspectionHost>();
+            builder.Services.AddSingleton<InspectionHost>();
+            builder.Services.AddSingleton<IInspectionHost>(services => services.GetRequiredService<InspectionHost>());
+            builder.Services.AddSingleton<IWorkspaceCheckpointSource>(services => services.GetRequiredService<InspectionHost>());
             builder.Services.AddSingleton<InspectionCoordinator>();
             builder.Services.AddHostedService(services => services.GetRequiredService<InspectionCoordinator>());
             builder.Services.AddSingleton<IExecutionHost>(services => options.ExecutionHost ?? new SandboxHost(kubernetes, sandboxOptions,

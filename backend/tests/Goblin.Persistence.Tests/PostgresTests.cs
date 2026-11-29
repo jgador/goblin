@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Goblin.Contracts;
 using Goblin.Database;
@@ -36,23 +37,27 @@ public sealed class PostgresTests
     {
         await using TestDatabase database = await TestDatabase.CreateAsync();
         const long id = 2147483648L;
-        const string objective = "Persist café 🧌 and 'quoted' text";
+        const string description = "Persist café 🧌 and 'quoted' text";
         await using (GoblinDbContext write = await database.ContextFactory.CreateDbContextAsync())
         {
-            write.WorkItems.Add(new WorkItem { Id = id, Objective = objective, State = WorkState(id, objective) });
+            write.WorkItems.Add(new WorkItem { Id = id, Title = "Test work", Description = description, State = WorkState(id, description) });
             await write.SaveChangesAsync();
         }
         await using (GoblinDbContext read = await database.ContextFactory.CreateDbContextAsync())
         {
             WorkItem item = await read.WorkItems.SingleAsync(x => x.Id == id);
-            Assert.Equal(objective, item.Objective);
+            Assert.Equal("Test work", item.Title);
+            Assert.Equal(description, item.Description);
             Assert.Equal(id, JsonSerializer.Deserialize<Core.Work.WorkSnapshot>(item.State, ContractJson.Options)!.Id);
-            item.Objective = "Updated objective";
+            item.Title = "Updated title";
+            item.Description = "Updated description";
             await read.SaveChangesAsync();
         }
         await using (GoblinDbContext delete = await database.ContextFactory.CreateDbContextAsync())
         {
-            Assert.Equal("Updated objective", (await delete.WorkItems.SingleAsync()).Objective);
+            WorkItem item = await delete.WorkItems.SingleAsync();
+            Assert.Equal("Updated title", item.Title);
+            Assert.Equal("Updated description", item.Description);
             await delete.WorkItems.ExecuteDeleteAsync();
         }
         await using GoblinDbContext empty = await database.ContextFactory.CreateDbContextAsync();
@@ -65,10 +70,25 @@ public sealed class PostgresTests
         await using TestDatabase database = await TestDatabase.CreateAsync();
         await using var connection = new NpgsqlConnection(database.AppConnection);
         await connection.OpenAsync();
-        await using var command = new NpgsqlCommand("INSERT INTO public.work_item (objective) VALUES ('Missing state');", connection);
+        await using var command = new NpgsqlCommand("INSERT INTO public.work_item (title, description) VALUES ('Test work', 'Missing state');", connection);
         PostgresException error = await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync());
         Assert.Equal(PostgresErrorCodes.NotNullViolation, error.SqlState);
         Assert.Equal("state", error.ColumnName);
+    }
+
+    [PostgresFact]
+    public async Task WorkItemsEnforceTheTitleLengthInPostgres()
+    {
+        await using TestDatabase database = await TestDatabase.CreateAsync();
+        await using var connection = new NpgsqlConnection(database.AppConnection);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("INSERT INTO public.work_item (title, description, state) VALUES (@title, 'Title length check', '{}');", connection);
+        string limit = string.Concat(Enumerable.Repeat("𠮷", Core.Work.WorkTitle.MaxLength));
+        NpgsqlParameter title = command.Parameters.AddWithValue("title", limit);
+        Assert.Equal(1, await command.ExecuteNonQueryAsync());
+        title.Value = limit + "x";
+        PostgresException error = await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync());
+        Assert.Equal(PostgresErrorCodes.CheckViolation, error.SqlState);
     }
 
     [PostgresFact]
@@ -140,7 +160,7 @@ public sealed class PostgresTests
             WHERE n.nspname = 'public' AND c.relname NOT LIKE 'wolverine_%'
               AND (i.indnatts <> 1 OR NOT EXISTS (
                 SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid
-                  AND a.attnum = ANY(i.indkey) AND a.attname = CASE WHEN c.relname LIKE 'OpenIddict%' THEN 'Id' ELSE 'id' END AND a.atttypid = 'int8'::regtype))
+                  AND a.attnum = ANY(i.indkey) AND a.attname = 'id' AND a.atttypid = 'int8'::regtype))
             """, admin))
             Assert.Equal(0L, await keys.ExecuteScalarAsync());
         await using (var schemas = new NpgsqlCommand("SELECT array_agg(DISTINCT schemaname::text) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema');", admin))
@@ -149,8 +169,8 @@ public sealed class PostgresTests
         await using var app = new NpgsqlConnection(database.AppConnection);
         await app.OpenAsync();
         await using (var seed = new NpgsqlCommand("""
-            INSERT INTO public.work_item (id, objective, state)
-                VALUES (2147483648, 'Finish cleanup', @state);
+            INSERT INTO public.work_item (id, title, description, state)
+                VALUES (2147483648, 'Test work', 'Finish cleanup', @state);
             INSERT INTO public.execution_attempt
                 (id, work_id, agent_id, connection_id, runtime, status, queued_at, updated_at, cleanup_pending)
                 VALUES (2147483648,
@@ -193,17 +213,17 @@ public sealed class PostgresTests
     }
 
     [PostgresFact]
-    public async Task FreshCatalogContainsExactlySingularGoblinAndNativeLibraryObjects()
+    public async Task FreshCatalogContainsExactlyTheExpectedSchemaObjects()
     {
         await using TestDatabase database = await TestDatabase.CreateAsync();
         await using var admin = new NpgsqlConnection(database.AdminConnection);
         await admin.OpenAsync();
         string[] expected =
         [
-            "OpenIddictApplications", "OpenIddictAuthorizations", "OpenIddictScopes", "OpenIddictTokens",
             "agent", "connection", "connection_model_catalog", "conversation", "conversation_message",
             "execution_attempt", "external_conversation", "external_identity", "external_link_request",
-            "external_message", "github_connection", "github_repository", "repository_operation",
+            "external_message", "github_connection", "github_repository", "openiddict_application",
+            "openiddict_authorization", "openiddict_scope", "openiddict_token", "repository_operation",
             "repository_setup_memory", "schema_migration", "wolverine_agent_restrictions",
             "wolverine_control_queue", "wolverine_dead_letters", "wolverine_incoming_envelopes",
             "wolverine_node_assignments", "wolverine_node_records", "wolverine_nodes",
@@ -226,16 +246,15 @@ public sealed class PostgresTests
             Assert.True(await row.ReadAsync());
             string type = table == "wolverine_node_records" ? "integer" : table == "wolverine_node_assignments" ? "character varying" : table.StartsWith("wolverine_", StringComparison.Ordinal) ? "uuid" : "bigint";
             Assert.Equal(type, row.GetString(0));
-            Assert.Equal(table.StartsWith("OpenIddict", StringComparison.Ordinal) ? "PK_" + table : table.StartsWith("wolverine_", StringComparison.Ordinal) ? "pkey_" + table + "_id" : table + "_pkey", row.GetString(1));
+            Assert.Equal(table.StartsWith("wolverine_", StringComparison.Ordinal) ? "pkey_" + table + "_id" : table + "_pkey", row.GetString(1));
             Assert.False(await row.ReadAsync());
         }
         foreach (string table in expected)
         {
             if (table == "github_repository" || table.StartsWith("wolverine_", StringComparison.Ordinal)) continue;
-            await using var sequence = new NpgsqlCommand("SELECT pg_get_serial_sequence('public.' || quote_ident(@table), @column)", admin);
+            await using var sequence = new NpgsqlCommand("SELECT pg_get_serial_sequence('public.' || quote_ident(@table), 'id')", admin);
             sequence.Parameters.AddWithValue("table", table);
-            sequence.Parameters.AddWithValue("column", table.StartsWith("OpenIddict", StringComparison.Ordinal) ? "Id" : "id");
-            Assert.Equal(table.StartsWith("OpenIddict", StringComparison.Ordinal) ? "public.\"" + table + "_Id_seq\"" : "public." + table + "_id_seq", await sequence.ExecuteScalarAsync());
+            Assert.Equal("public." + table + "_id_seq", await sequence.ExecuteScalarAsync());
         }
         await using (var identities = new NpgsqlCommand("""
             SELECT count(*) FROM pg_attribute a JOIN pg_class t ON t.oid = a.attrelid
@@ -261,7 +280,7 @@ public sealed class PostgresTests
         }
         string[] expectedSequences = [.. expected
             .Where(table => table != "github_repository" && !table.StartsWith("wolverine_", StringComparison.Ordinal))
-            .Select(table => table + (table.StartsWith("OpenIddict", StringComparison.Ordinal) ? "_Id_seq" : "_id_seq"))
+            .Select(table => table + "_id_seq")
             .Concat(["work_event_id_seq", "wolverine_node_records_id_seq", "wolverine_nodes_node_number_seq"])
             .Order(StringComparer.Ordinal)];
         await using (var sequences = new NpgsqlCommand("SELECT array_agg(sequencename::text ORDER BY sequencename) FROM pg_sequences WHERE schemaname = 'public'", admin))
@@ -276,8 +295,28 @@ public sealed class PostgresTests
             Assert.Equal("bigint", row.GetString(0));
             Assert.False(row.GetBoolean(1));
         }
-        await using (var constraints = new NpgsqlCommand("SELECT count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace JOIN pg_class t ON t.oid = c.conrelid WHERE n.nspname = 'public' AND c.contype = 'f' AND c.conname NOT LIKE t.relname || '_%' AND c.conname NOT LIKE 'fkey_wolverine_node_assignments_%' AND (t.relname NOT LIKE 'OpenIddict%' OR c.conname NOT LIKE 'FK_' || t.relname || '_%')", admin))
+        await using (var constraints = new NpgsqlCommand("SELECT count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace JOIN pg_class t ON t.oid = c.conrelid WHERE n.nspname = 'public' AND c.contype = 'f' AND c.conname NOT LIKE t.relname || '_%' AND c.conname NOT LIKE 'fkey_wolverine_node_assignments_%'", admin))
             Assert.Equal(0L, await constraints.ExecuteScalarAsync());
+        await using (var columns = new NpgsqlCommand("""
+            SELECT count(*) FROM information_schema.columns
+            WHERE table_schema = 'public' AND starts_with(table_name, 'openiddict_')
+              AND column_name !~ '^[a-z][a-z0-9_]*$'
+            """, admin))
+            Assert.Equal(0L, await columns.ExecuteScalarAsync());
+        await using (var indexes = new NpgsqlCommand("""
+            SELECT array_agg(indexname::text ORDER BY indexname) FROM pg_indexes
+            WHERE schemaname = 'public' AND starts_with(tablename, 'openiddict_')
+              AND indexname <> tablename || '_pkey'
+            """, admin))
+            Assert.Equal(new[]
+            {
+                "openiddict_application_client_id",
+                "openiddict_authorization_application_id_status_subject_type",
+                "openiddict_scope_name",
+                "openiddict_token_application_id_status_subject_type",
+                "openiddict_token_authorization_id",
+                "openiddict_token_reference_id"
+            }, (string[])(await indexes.ExecuteScalarAsync())!);
         await using (var assignment = new NpgsqlCommand("""
             SELECT conname, confrelid::regclass::text, confdeltype::text
             FROM pg_constraint WHERE conrelid = 'public.wolverine_node_assignments'::regclass AND contype = 'f'
@@ -307,8 +346,14 @@ public sealed class PostgresTests
         }
     }
 
-    private static string WorkState(long id, string objective) =>
-        JsonSerializer.Serialize(new Core.Work.WorkItem(id, objective, DateTimeOffset.UtcNow).Snapshot(), ContractJson.Options);
+    private static string WorkState(long id, string description)
+    {
+        var work = new Core.Work.WorkItem(id, description, DateTimeOffset.UtcNow, "Test work");
+        JsonObject state = JsonSerializer.SerializeToNode(work.Snapshot(), ContractJson.Options)!.AsObject();
+        state.Remove("title");
+        state.Remove("description");
+        return state.ToJsonString();
+    }
 
     private sealed class TestDatabase : IAsyncDisposable
     {

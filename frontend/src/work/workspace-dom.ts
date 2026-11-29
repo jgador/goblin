@@ -1,17 +1,18 @@
+import { ChangesLayout } from "./changes-layout.js";
 import type { WorkspaceContext } from "./navigation.js";
-import type { RepositoryDrafts } from "./repository-setup.js";
 
 type RenderOptions = {
     context: WorkspaceContext;
-    approvalKey: string;
     authenticated: boolean;
-    preserveHome: boolean;
+    preserveMounted: boolean;
     forceSelect: boolean;
-    home: boolean;
+    changesPanel?: HTMLElement;
+    changesPreview?: HTMLElement;
+    changesReviewEntry?: HTMLElement;
     draft: string;
     sending: boolean;
     pending: boolean;
-    workUnavailable: boolean;
+    creationUnavailable: boolean;
     title: string;
     markup: () => string;
     settings?: { detach: () => void; attach: () => void };
@@ -20,11 +21,10 @@ type RenderOptions = {
 export class WorkspaceDom {
     private renderedContext: WorkspaceContext | undefined;
     private dragging = false;
+    private readonly changesLayout: ChangesLayout;
 
-    constructor(
-        private readonly root: HTMLElement,
-        private readonly repositoryDrafts: RepositoryDrafts,
-    ) {
+    constructor(private readonly root: HTMLElement) {
+        this.changesLayout = new ChangesLayout(root);
         root.addEventListener("pointerdown", (event) => {
             if (
                 event.target instanceof HTMLInputElement &&
@@ -49,37 +49,88 @@ export class WorkspaceDom {
         this.dragging = false;
     }
 
-    private refreshHome(html: string, options: RenderOptions) {
+    private refreshRegions(html: string, selectors: readonly string[]) {
         const next = document.createElement("template");
         next.innerHTML = html;
-        // Keep the home, heading, composer and header mounted. Only server-backed
-        // regions that actually changed need replacing during a refresh.
-        for (const selector of [
-            ".sidebar",
+        const regions = selectors.map((selector) => ({
+            existing: this.root.querySelector(selector),
+            updated: next.content.querySelector(selector),
+        }));
+        if (regions.some(({ existing, updated }) => !existing || !updated))
+            return false;
+        for (const { existing, updated } of regions)
+            if (existing && updated && !existing.isEqualNode(updated))
+                existing.replaceWith(updated);
+        return true;
+    }
+
+    private refreshHome(html: string, options: RenderOptions) {
+        const wasOnCodexSettings =
+            document.activeElement?.id === "new-work-codex-settings";
+        this.refreshRegions(html, [
+            ".sidebar-start",
+            ".sidebar-history",
             ".workspace-notices",
-            ".connection-choice",
+            ".connection-menu-status",
             ".connection-nudge",
-        ]) {
-            const existing = this.root.querySelector(selector)!;
-            const updated = next.content.querySelector(selector)!;
-            if (!existing.isEqualNode(updated)) existing.replaceWith(updated);
-        }
+        ]);
+        if (
+            wasOnCodexSettings &&
+            this.root.querySelector(".connection-nudge[hidden]")
+        )
+            this.root
+                .querySelector<HTMLElement>("#codex-connection-trigger")
+                ?.focus({ preventScroll: true });
         const reply = this.root.querySelector<HTMLTextAreaElement>("#reply")!;
         if (reply.value !== options.draft) reply.value = options.draft;
         reply.disabled = options.sending;
-        this.root.querySelector<HTMLButtonElement>(".send")!.disabled =
-            options.sending || options.pending || options.workUnavailable;
+        const send = this.root.querySelector<HTMLButtonElement>(".send")!;
+        const blocked =
+            options.sending || options.pending || options.creationUnavailable;
+        if (blocked) send.dataset.blocked = "true";
+        else delete send.dataset.blocked;
+        send.disabled = blocked || !options.draft.trim();
+    }
+
+    private refreshBoard(html: string, options: RenderOptions) {
+        const project = options.context.startsWith("project:");
+        if (
+            !this.refreshRegions(html, [
+                ".sidebar-start",
+                ".sidebar-history",
+                ".workspace-notices",
+                ".board-attention",
+                ".board-count",
+                ".board-content",
+                ...(project
+                    ? [
+                          ".workspace-breadcrumb",
+                          ".board-heading",
+                          ".project-details",
+                          ".project-run",
+                          ".project-notice",
+                      ]
+                    : []),
+            ])
+        )
+            return false;
+        if (project) {
+            const reply =
+                this.root.querySelector<HTMLTextAreaElement>("#reply")!;
+            if (reply.value !== options.draft) reply.value = options.draft;
+            reply.disabled = options.sending;
+        }
+        return true;
     }
 
     render(options: RenderOptions) {
         const { root } = this;
+        const { changesPanel, changesPreview, changesReviewEntry } = options;
         const {
             context,
-            approvalKey,
             authenticated,
-            preserveHome,
+            preserveMounted,
             forceSelect,
-            home,
             settings,
         } = options;
         const active =
@@ -91,44 +142,28 @@ export class WorkspaceDom {
             "button[data-action]",
         );
         const buttonData = activeButton ? { ...activeButton.dataset } : null;
+        const buttonRegion =
+            activeButton?.closest<HTMLElement>("[data-scroll]")?.dataset.scroll;
         const sameContext = context === this.renderedContext;
-        const previousApproval =
-            root.querySelector<HTMLElement>("#github-repository-options")
-                ?.dataset.approval ?? "";
-        const gitHubAuthorizationChanged =
-            sameContext && approvalKey !== previousApproval;
-        // Keep the native picker and its keyboard interaction alive during polling.
-        // Loaded state is applied on the next render after the user leaves the select.
+        const refreshBoard =
+            authenticated &&
+            preserveMounted &&
+            sameContext &&
+            (context === "board" || context.startsWith("project:")) &&
+            !!root.querySelector(".board-content");
+        const activeSelect = active?.closest("select");
+        // Board refreshes leave the Status picker mounted while updating the results.
+        // Other pickers defer the render so polling cannot interrupt their interaction.
         if (
-            (active?.closest("select") || this.sliderDragging) &&
+            ((activeSelect &&
+                !(refreshBoard && activeSelect.id === "board-status-filter")) ||
+                this.sliderDragging) &&
             sameContext &&
             authenticated &&
             !options.sending &&
-            !forceSelect &&
-            !gitHubAuthorizationChanged
+            !forceSelect
         )
             return false;
-        if (
-            authenticated &&
-            this.renderedContext?.startsWith("work:") &&
-            root.querySelector(".work-setup")
-        )
-            this.repositoryDrafts.remember(this.renderedContext, {
-                approval: previousApproval,
-                values: Array.from(
-                    root.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
-                        ".work-setup input:not([readonly]),.work-setup select",
-                    ),
-                ).map((x) => [x.id, x.value]),
-                open:
-                    root.querySelector<HTMLDetailsElement>(
-                        "#github-repository-options",
-                    )?.open ?? false,
-                advancedOpen:
-                    root.querySelector<HTMLDetailsElement>(
-                        "#github-repository-advanced",
-                    )?.open ?? false,
-            });
         const preserved = sameContext
             ? Array.from(
                   root.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
@@ -137,15 +172,13 @@ export class WorkspaceDom {
               )
                   .filter(
                       (x) =>
-                          !(
-                              gitHubAuthorizationChanged &&
-                              x.closest('[data-form="github-repository"]')
-                          ) &&
+                          !(x instanceof HTMLInputElement && x.readOnly) &&
                           ![
                               "work-model",
                               "work-effort",
                               "model-connection",
-                              "work-view",
+                              "board-status-filter",
+                              "board-search",
                           ].includes(x.id),
                   )
                   .map((x) => [x.id, x.value] as const)
@@ -155,13 +188,7 @@ export class WorkspaceDom {
                   root.querySelectorAll<HTMLDetailsElement>("details[id]"),
               )
                   .filter(
-                      (x) =>
-                          (x.open || x.classList.contains("latest-result")) &&
-                          !(
-                              gitHubAuthorizationChanged &&
-                              (x.id === "github-repository-options" ||
-                                  x.id === "github-repository-advanced")
-                          ),
+                      (x) => x.open || x.classList.contains("latest-result"),
                   )
                   .map((x) => [x.id, x.open] as const)
             : [];
@@ -183,22 +210,39 @@ export class WorkspaceDom {
         const html = options.markup();
         if (
             authenticated &&
-            preserveHome &&
+            preserveMounted &&
             sameContext &&
-            home &&
+            context === "new" &&
             root.querySelector(".home")
         )
             this.refreshHome(html, options);
-        else {
+        else if (!(refreshBoard && this.refreshBoard(html, options))) {
             // Keep live settings forms mounted across polling renders.
             settings?.detach();
             root.innerHTML = html;
             settings?.attach();
+            if (changesPanel) {
+                const host = root.querySelector("#work-changes-host")!;
+                changesPanel
+                    .querySelector(".work-changes-footer")!
+                    .replaceChildren(...host.children);
+                host.append(changesPanel);
+            }
+            this.changesLayout.attach(changesPanel);
+            if (changesPreview)
+                root.querySelector("#work-changes-preview-host")!.append(
+                    changesPreview,
+                );
+            if (changesReviewEntry)
+                root.querySelector("#result-review-actions")!.prepend(
+                    changesReviewEntry,
+                );
         }
         for (const [id, value] of preserved) {
             const field = document.getElementById(id) as
                 HTMLInputElement | HTMLSelectElement | null;
-            if (field) field.value = value;
+            if (field && !(field instanceof HTMLInputElement && field.readOnly))
+                field.value = value;
         }
         for (const [id, open] of detailStates) {
             const detail = document.getElementById(
@@ -206,25 +250,7 @@ export class WorkspaceDom {
             ) as HTMLDetailsElement | null;
             if (detail) detail.open = open;
         }
-        const setup = this.repositoryDrafts.restore(context, approvalKey);
-        for (const [id, value] of setup?.values ?? []) {
-            const field = document.getElementById(id) as
-                HTMLInputElement | HTMLSelectElement | null;
-            if (field) field.value = value;
-        }
-        const gitHubRepositoryOptions = root.querySelector<HTMLDetailsElement>(
-            "#github-repository-options",
-        );
-        if (gitHubRepositoryOptions && setup?.open)
-            gitHubRepositoryOptions.open = true;
-        const advancedRepositoryOptions =
-            root.querySelector<HTMLDetailsElement>(
-                "#github-repository-advanced",
-            );
-        if (advancedRepositoryOptions && setup?.advancedOpen)
-            advancedRepositoryOptions.open = true;
-        this.repositoryDrafts.showErrors(root, context);
-        if (focus?.id && sameContext) {
+        if (focus?.id && sameContext && document.activeElement !== focus) {
             const replacement = document.getElementById(focus.id) as
                 HTMLInputElement | HTMLTextAreaElement | null;
             if (replacement && !replacement.closest("[inert]")) {
@@ -239,20 +265,29 @@ export class WorkspaceDom {
                     replacement.setSelectionRange(cursor, cursorEnd ?? cursor);
             }
         }
-        if (buttonData?.action)
-            Array.from(
+        if (buttonData?.action) {
+            const replacement = Array.from(
                 root.querySelectorAll<HTMLButtonElement>("button[data-action]"),
-            )
-                .find(
-                    (b) =>
-                        b.dataset.action === buttonData.action &&
-                        b.dataset.id === buttonData.id &&
-                        b.dataset.value === buttonData.value &&
-                        b.dataset.provider === buttonData.provider &&
-                        !b.closest("[inert]") &&
-                        b.getClientRects().length,
-                )
-                ?.focus({ preventScroll: true });
+            ).find(
+                (b) =>
+                    b.id === (activeId ?? "") &&
+                    b.dataset.action === buttonData.action &&
+                    b.dataset.id === buttonData.id &&
+                    b.dataset.value === buttonData.value &&
+                    b.dataset.provider === buttonData.provider &&
+                    b.closest<HTMLElement>("[data-scroll]")?.dataset.scroll ===
+                        buttonRegion &&
+                    !b.closest("[inert]") &&
+                    b.getClientRects().length,
+            );
+            if (replacement) replacement.focus({ preventScroll: true });
+            else if (refreshBoard && activeButton?.matches(".board-entry"))
+                this.root
+                    .querySelector<HTMLElement>(
+                        '#board-status-filter, .board-layout [aria-pressed="true"]',
+                    )
+                    ?.focus({ preventScroll: true });
+        }
         if (sameContext && !focus && !buttonData) {
             const replacement = activeSummary
                 ? document
@@ -268,10 +303,19 @@ export class WorkspaceDom {
             const element = root.querySelector<HTMLElement>(
                 `[data-scroll="${name}"]`,
             );
-            if (element && (sameContext || name === "sidebar"))
+            if (
+                element &&
+                (sameContext || name === "sidebar" || name === "board")
+            )
                 element.scrollTop = top;
         }
-        if (active?.isConnected && active.closest(".settings-page"))
+        if (
+            active?.isConnected &&
+            !active.closest("[inert]") &&
+            (active.closest(".settings-page") ||
+                changesPanel?.contains(active) ||
+                changesPreview?.contains(active))
+        )
             active.focus({ preventScroll: true });
 
         return true;

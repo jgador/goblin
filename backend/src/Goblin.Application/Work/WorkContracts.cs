@@ -25,7 +25,14 @@ public enum WorkAction
     AuthorizeGitRepository,
 
     [JsonStringEnumMemberName("DenyRepository")]
-    DenyGitRepository
+    DenyGitRepository,
+
+    Rename,
+    FollowUp,
+    CreateAndRun,
+    RunInProject,
+    PublishCheckpoint,
+    ReconcilePublication
 }
 
 public sealed class WorkCommand
@@ -64,6 +71,15 @@ public sealed class WorkCommand
     public GitDeliveryIntent? Delivery { get; init; }
 
     public long? AuthorizationId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ProjectId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? CheckpointId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OpenDraftPullRequest { get; init; }
 }
 
 // A user's selection is not an executable grant. Missing commit identity fields
@@ -87,6 +103,9 @@ public sealed class WorkView
     public DateTimeOffset UpdatedAt { get; init; }
 
     public WorkSnapshot Work { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ProjectId { get; init; }
 }
 
 public sealed class AgentView

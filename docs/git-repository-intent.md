@@ -1,107 +1,58 @@
 # Git repository intent and authorization
 
-Goblin supports GitHub repositories only, and Goblin owns and enforces repository
-authority. Users enable a repository in Settings or by explicit approval in a Work
-conversation. An authenticated request that names an enabled repository starts directly.
-Each attempt gets a fresh, immutable grant built from that standing permission and the
-user's delivery instructions. An agent cannot approve its own request or enable a
-repository. Failed Work still requires an explicit retry, and uncertain execution
-requires reconciliation.
+Goblin supports GitHub repositories and enforces repository authority. Connect GitHub
+and choose **Add project** to enable checkout and local work for one repository. Each
+project run gets a fresh, immutable local-only grant. Each item gets its own Work branch
+and workspace. A project defaults to the repository's default branch. Project settings
+can override it for new items, and an existing item keeps the branch recorded on its
+attempts.
 
-## Conversation flow
+## Publish from a project result
 
-Start Work with a GitHub URL, `owner/repository`, or a short repository name. In request
-text, a short name must match exactly one repository known to Goblin, including disabled
-ones; several matches ask the user for the full name. The repository form also accepts a
-full name or GitHub URL that Goblin does not know yet. A name without an owner in a
-structured selection or `PrepareRepository` text is resolved against the repositories
-the connected GitHub account can access.
+Open the current result's saved diff, then choose **Open draft PR** or **Push branch**
+at the bottom of **Changes**.
+The command identifies the saved checkpoint and records the requested GitHub operation.
+Goblin reads the exact commit from the suspended Work's retained workspace and uses the
+repository broker to publish. A draft PR uses a confirmed push of the same commit.
+If a response is lost, choose **Check publication outcome**. An unavailable GitHub
+lookup keeps publication pending. For a first push, once the original operation has
+stopped and GitHub confirms the branch is absent, choose **Push branch** again to
+publish the saved local checkpoint. Git rejects the push if a different commit has
+appeared on that branch in the meantime. A confirmed push stays recorded if opening
+the PR fails.
 
-Goblin reads repository metadata through the connected GitHub account before it saves
-the preview. This does not fetch a checkout or enable access. The base branch defaults
-to the repository's default branch, and Goblin creates the Work branch
-`goblin/<work>/<attempt>`. The Git commit name defaults to the connected GitHub login
-and the email to `<account-id>+<login>@users.noreply.github.com`, so no private email
-scope is needed. The Work UI lets the user set the base branch, Git actions, and commit
-identity under **Branch, delivery, and commit identity**.
+## Choose a project for existing Work
 
-The preview shows the repository, GitHub account, base branch, Work branch, Git author,
-and Git actions. For a repository that is not enabled, **Enable repository & authorize
-this Work** records both decisions. Enabled repositories use their saved permission
-directly. **Decline** saves the decision without enabling the repository or dispatching
-an attempt. A push or PR request fails with `repository_unavailable` when the connected
-GitHub account cannot push to the repository.
+Work from outside a project can ask for repository access. Select the project and choose
+**Run in project**. A project stays assigned to its Work, including when a follow-up or
+explicit retry reuses the same branch and workspace.
+GitHub sign-in provides the default commit name and no-reply email. The Work branch
+is `goblin/work-<work-id>`. Add another project to start Work in a different repository.
 
-Examples of supported delivery wording:
+## Authorization and persistence
 
-- `Create a branch in owner/repo` — local changes, without publication.
-- `Fix owner/repo and push the changes` — allow push to the assigned Work branch.
-- `Open a PR using base branch develop` — allow push and a draft PR.
-- `Use release/next as the base` — choose the requested base branch.
-- `Don't push or open a PR` — keep changes on the Work volume.
+Add a project in Goblin to grant checkout access for that repository. Project Work
+records an immutable local-only attempt grant, bound to the GitHub account and
+connection generation. The broker rechecks access before checkout and before an owner
+publication. Text, agent output, and Slack messages carry no publishing authority.
 
-Changes stay local unless the user explicitly asks for a push or draft PR. Mentions of
-push notifications and requests to explain publication do not grant publication. The
-parser recognizes explicit English phrases; use the **Git actions** control for other
-wording. Two different base branches, or a PR request that forbids pushing, require
-clarification. Later user messages override earlier delivery instructions. Runtime
-output is never approval evidence. A changed delivery scope on an existing attempt needs
-a new preview and attempt; retained compute must finish cleanup first.
+The [HTTP contracts](../backend/src/Goblin.Web/Http/Contracts/WorkContracts.cs) carry
+project, Work, attempt, and checkpoint IDs. Command receipts and dispatch intent commit
+atomically with Work. A stale Work version or checkpoint needs a fresh review.
+During unresolved publication, the Work workspace and GitHub connection stay reserved.
 
-Adding context invalidates a pending approval. Approval names the exact saved request;
-the confirmation cannot substitute another repository or other actions. Goblin checks
-account changes and repository disablement again at confirmation and at execution. Once
-Work has a repository, answers that name a different repository are rejected; use
-separate Work for another repository.
+[Slack](slack-integration.md) can resolve an enabled project from an unambiguous
+repository name in an authorized message. The attempt records the requester's opaque
+Slack reference, which Codex can add as a `Requested-by` commit trailer. Slack users
+choose existing projects. Set up repository access and publish in Goblin.
 
-## Application commands and persistence
+## Checkpoints
 
-The [HTTP contracts](../backend/src/Goblin.Web/Http/Contracts/WorkContracts.cs) define
-command payloads. A structured repository selection overrides text extraction and still
-requires standing permission or an enablement preview. Approval accepts a saved ID, not
-a replacement repository or delivery. Client inputs cannot supply a grant or the acting
-identity. Command IDs and expected versions protect against duplicate submissions and
-stale browser actions.
-
-The pending approval and its outcome live in the Work snapshot (`work_item.state`).
-Command receipts keep the returned previews, and attempts keep their immutable grants.
-`github_repository.enabled` is the durable repository setting. The enablement write and
-dispatch intent share the Work transaction. GitHub discovery runs before that
-transaction; the connection identity is checked again inside it. Enabling or disabling a
-repository fails with `github_connection_in_use` while a GitHub-backed attempt is
-queued, starting, running, uncertain, being canceled, pending cleanup, or keeps a
-retained workspace.
-
-[Slack](slack-integration.md) users with a linked owner identity can name an enabled
-repository in their first request or a reply in the same thread. Slack uses the stored
-enabled-repository list without calling GitHub inside the transaction. The identity
-check, grant, message receipt, Work state, and dispatch intent commit together. Plain
-`yes`, runtime output, and ambiguous names do not authorize setup. Slack cannot enable a
-repository or retry failed Work. Claim and broker checks still enforce the account
-generation, repository enablement, and actual GitHub access. Workers receive neither
-workspace management credentials nor database access.
-
-## Commit attribution
-
-For Work that started in Slack, the attempt records `requestedBy` as
-`slack:<workspace>/<user>`, also when the repository is chosen in a later reply. Goblin
-checkpoint commits include a `Requested-by` trailer, and the runtime is told to add it
-to its own commits. The attempt keeps the reference even if an agent leaves out the
-trailer. Goblin does not add Slack names, emails, or `Co-authored-by` trailers.
-
-## Execution and checkpoints
-
-Grants have independent push and draft-PR permissions. A PR requires both. Requests
-cannot select or supply a policy. Fetch and local checkpoint verification are always
-allowed within the approved repository. The broker checks the Work branch and operation;
-the GitHub adapter checks publication permission again.
-
-The worker pushes only when approved and opens a draft PR when requested on a result
-turn. Without push permission it submits a `checkpoint` operation: the broker checks the
-Git bundle and records a receipt without calling GitHub. PostgreSQL stores only
-checkpoint metadata. Files, including unpublished commits and ignored outputs, stay on
-the Work PVC. A new attempt uses that checkout, so its previous commit does not need to
-exist on GitHub.
+The worker submits a local Git checkpoint. PostgreSQL records its provenance and the
+starting commit, and the controller saves a review patch on its private volume.
+Unpublished files and commits remain on the Work PVC. Follow-ups and explicit retries
+reuse that checkout. See [workspace storage](workspace-lifecycle.md) for retention and
+the files available during review.
 
 ## Repository setup memory
 

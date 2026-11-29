@@ -10,9 +10,13 @@ namespace Goblin.Application.Work;
 // for setup; repository enablement and authorization are checked separately.
 public static class GitRepositoryReferences
 {
+    private const string BasePattern = @"\b(?:base\s+branch\s*(?:is\s+|[:=]\s*)?|(?:branch|branching)\s+(?:from|off)\s+|based\s+on\s+)[`""']?([a-zA-Z0-9][a-zA-Z0-9._/-]*)|\buse\s+[`""']?([a-zA-Z0-9][a-zA-Z0-9._/-]*)[`""']?\s+as\s+(?:the\s+)?base\b";
+
     public static string[] Find(WorkSnapshot work, string[] knownGitRepositories, string? answer = null)
     {
-        string text = string.Join("\n", GitRepositoryIntent.Inputs(work).Append(answer ?? ""));
+        string text = string.Join("\n", work.History
+            .Where(x => x.Kind is WorkEventKind.Created or WorkEventKind.ContextAdded or WorkEventKind.InputProvided or WorkEventKind.ChangesRequested)
+            .Select(x => x.Text).Append(answer));
         return FindText(text, knownGitRepositories);
     }
 
@@ -27,7 +31,8 @@ public static class GitRepositoryReferences
             if (name.Split('/').All(x => x is not ("." or "..") && x.Length > 0)) matches.Add(name);
         }
         // URLs from other hosts and paths inside URLs must not become repository names.
-        string names = Regex.Replace(GitRepositoryIntent.WithoutBranchNames(text), @"(?:https?://|github\.com/)[^\s<>]+", " ", RegexOptions.IgnoreCase);
+        string names = Regex.Replace(text, BasePattern, " ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        names = Regex.Replace(names, @"(?:https?://|github\.com/)[^\s<>]+", " ", RegexOptions.IgnoreCase);
         foreach (Match match in Regex.Matches(names, @"(?<![\w./@:-])([a-z0-9_.-]+/[a-z0-9_.-]+)(?![\w./-])", RegexOptions.IgnoreCase))
         {
             string name = match.Groups[1].Value.TrimEnd('.');

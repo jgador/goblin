@@ -60,6 +60,15 @@ test("localhost requires the chosen password without prefilling it, including af
             fullPage: true,
         });
 
+        await password.click();
+        await expect(password).toBeFocused();
+        await expect(password).toHaveCSS("outline-style", "none");
+        await page.keyboard.press("Tab");
+        await expect(open).toBeFocused();
+        await page.keyboard.press("Shift+Tab");
+        await expect(password).toBeFocused();
+        await expect(password).toHaveCSS("outline-style", "solid");
+
         await password.fill("goblin");
         await open.click();
         await expect(
@@ -77,7 +86,7 @@ test("localhost requires the chosen password without prefilling it, including af
         await timezone.getByRole("button", { name: "Use timezone" }).click();
         await expect(timezone).not.toBeVisible();
         await expect(
-            page.getByRole("heading", { name: "What should we work on?" }),
+            page.getByRole("heading", { name: "Work inbox", exact: true }),
         ).toBeVisible();
         expect(loginRequests).toEqual([
             { password: "goblin" },
@@ -86,7 +95,7 @@ test("localhost requires the chosen password without prefilling it, including af
         await page.reload();
         await expect(timezone).not.toBeVisible();
         await expect(
-            page.getByRole("heading", { name: "What should we work on?" }),
+            page.getByRole("heading", { name: "Work inbox", exact: true }),
         ).toBeVisible();
         expect(loginRequests).toHaveLength(2);
 
@@ -100,7 +109,7 @@ test("localhost requires the chosen password without prefilling it, including af
         await password.fill(chosenPassword);
         await open.click();
         await expect(
-            page.getByRole("heading", { name: "What should we work on?" }),
+            page.getByRole("heading", { name: "Work inbox", exact: true }),
         ).toBeVisible();
         expect(loginRequests).toHaveLength(3);
     } finally {

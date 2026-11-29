@@ -74,7 +74,7 @@ for the Chisel client only.
    conversation with the intended plugin selected using **@**.
 2. Ask: **Call goblin_ping now and show every field from the tool response unchanged.**
 3. Match its `responseId` to the `goblin_ping response` event in Goblin's
-   **Settings → Tools → Logs**, using `state.ResponseId`.
+   **Settings → System → Logs**, using `state.ResponseId`.
 4. Call again and confirm a different response ID and advancing UTC timestamp.
 
 This establishes a fresh invocation of the selected instance. Ping needs no Work, GitHub
@@ -124,12 +124,14 @@ rotation, and installation confirmation.
 
 ### Use the direct WSL development build
 
-Prepare a [PostgreSQL profile](database.md#wsl-and-windows-pgadmin), then:
+Prepare a [PostgreSQL profile](database.md#wsl-and-windows-pgadmin) and run the direct
+WSL development build from the repository root.
 
 ```bash
 GOBLIN_PUBLIC_ORIGIN=https://dev.goblinboard.com \
 GOBLIN_CHATGPT_ENABLED=true \
-make dev-start DB_PROFILE=wsl
+XDG_CONFIG_HOME="$PWD/.artifacts/db-client" \
+make dev-start DB_PROFILE=wsl-artifacts
 ```
 
 Connect Chisel to **8787**. Keep a separate ChatGPT connection: this process has its own

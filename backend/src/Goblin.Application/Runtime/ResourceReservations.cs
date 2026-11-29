@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Goblin.Application.GitRepositories;
 using Goblin.Application.Workspaces;
 using Goblin.Core.Work;
 using Goblin.Persistence;
@@ -27,6 +28,7 @@ internal static class ResourceReservations
         IQueryable<AttemptRow> reservedAttempts, CancellationToken token)
     {
         int occupied = await reservedAttempts.CountAsync(x => x.GithubConnectionId != null, token);
-        return occupied + await Inspections(db.WorkspaceSessions).CountAsync(token);
+        return occupied + await Inspections(db.WorkspaceSessions).CountAsync(token)
+            + await WorkspacePublicationStore.Pending(db).CountAsync(x => x.InspectionId != null, token);
     }
 }

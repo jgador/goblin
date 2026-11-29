@@ -1,7 +1,13 @@
 @font-face {
     font-family: Inter;
-    src: url("/assets/fonts/inter-medium.ttf") format("truetype");
-    font-weight: 400 600;
+    src: url("/assets/fonts/inter-regular.ttf") format("truetype");
+    font-weight: 400;
+    font-display: swap;
+}
+@font-face {
+    font-family: Inter;
+    src: url("/assets/fonts/inter-semibold.ttf") format("truetype");
+    font-weight: 600;
     font-display: swap;
 }
 :root {
@@ -21,6 +27,7 @@ main {
 }
 h1 {
     font-size: 1.5rem;
+    font-weight: 600;
 }
 p {
     color: #5c6c63;
@@ -60,6 +67,12 @@ button.secondary {
     border-color: #cddace;
 }
 :focus-visible {
-    outline: 2px solid #247447;
-    outline-offset: 3px;
+    outline: 2px solid #585e65;
+    outline-offset: 2px;
+}
+@media (forced-colors: none) {
+    :root[data-pointer-focus] input:focus-visible { outline: none; }
+}
+@media (forced-colors: active) {
+    :focus-visible { outline-color: Highlight; }
 }

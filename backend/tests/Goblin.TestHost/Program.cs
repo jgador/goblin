@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using Goblin.Application.GitRepositories;
 using Goblin.Application.Work;
+using Goblin.Application.Workspaces;
 using Goblin.Contracts;
 using Goblin.Integrations.Codex;
 using Goblin.Protocol;
@@ -15,6 +17,8 @@ using Env = Goblin.Contracts.Configuration.EnvironmentVariables;
 
 // Test-only executable; never included in the production publish/image.
 FixtureOptions config = JsonSerializer.Deserialize<FixtureOptions>(args[0], new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+FakeWorkHost? workHost = config.EnableWork ? new(config.DataDir) : null;
+FakeGitHub? fakeGitHub = config.EnableWork ? new() : null;
 await using WebApplication app = await GoblinApplication.CreateAsync(new()
 {
     DataDirectory = config.DataDir,
@@ -28,7 +32,8 @@ await using WebApplication app = await GoblinApplication.CreateAsync(new()
     GitHubCommand = config.GitHubCommand ?? "gh",
     HeadlampUrl = config.HeadlampUrl,
     VictoriaLogsUrl = config.VictoriaLogsUrl,
-    ExecutionHost = config.EnableWork ? new FakeWorkHost(config.DataDir) : null,
+    ExecutionHost = workHost,
+    GitRepositoryRemote = fakeGitHub,
     PromptTimeout = TimeSpan.FromMilliseconds(config.PromptTimeoutMs),
     ConfigureCodex = options => options with
     {
@@ -55,6 +60,10 @@ await using WebApplication app = await GoblinApplication.CreateAsync(new()
 });
 if (config.EnableWork)
 {
+    workHost!.BindRepositories(app.Services.GetRequiredService<GitRepositoryBroker>(),
+        app.Services.GetRequiredService<WorkspaceCheckpointCoordinator>());
+    app.MapGet("/fixture/repository/{workId:long}/operations", (long workId) =>
+        Results.Json(fakeGitHub!.Operations(workId)));
     // Explicit browser-test setup, present only in this test executable. The
     // normal Work APIs still bind grants and persist commands through PostgreSQL.
     app.MapPost("/fixture/repository", async (GitHubStore store) =>

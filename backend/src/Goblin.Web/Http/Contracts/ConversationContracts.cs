@@ -26,8 +26,12 @@ public sealed class ConversationCommand
     [JsonPropertyName("workId")]
     public long? WorkId { get; init; }
 
+    [JsonPropertyName("projectId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ProjectId { get; init; }
+
     public Goblin.Application.Work.ConversationCommand ToApplication() =>
-        new(ConversationId, MessageId, Text, WorkId);
+        new(ConversationId, MessageId, Text, WorkId) { ProjectId = ProjectId };
 }
 
 public sealed class ConversationView

@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Goblin.Core.Work;
@@ -31,4 +32,11 @@ public interface IInspectionHost
     Task<InspectionObservation> ObserveAsync(InspectionAllocation session, CancellationToken token);
 
     Task StopAsync(InspectionAllocation session, CancellationToken token);
+}
+
+public interface IWorkspaceCheckpointSource
+{
+    Task CopyBundleAsync(InspectionAllocation allocation, Stream output, CancellationToken token);
+
+    Task StopReaderAsync(InspectionAllocation allocation, CancellationToken token);
 }

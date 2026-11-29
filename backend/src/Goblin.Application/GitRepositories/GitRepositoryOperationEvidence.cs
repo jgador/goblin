@@ -25,6 +25,8 @@ internal sealed class GitRepositoryOperationEvidence
         File.WriteAllLinesAsync(PathFor(id, "external"),
             [ReadBootId(), ReadUptime()], token);
 
+    internal bool HasExternalLaunch(long id) => File.Exists(PathFor(id, "external"));
+
     internal bool ExternalProcessStopped(long id)
     {
         string marker = PathFor(id, "external");

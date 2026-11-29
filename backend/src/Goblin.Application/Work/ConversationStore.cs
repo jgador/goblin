@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Goblin.Core.Work;
@@ -91,13 +92,21 @@ public sealed class ConversationCommand
     public string? Text { get; init; }
 
     public long? WorkId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ProjectId { get; init; }
 }
 
 public sealed class ConversationStore
 {
     private readonly IDbContextFactory<GoblinDbContext> _dbFactory;
+    private readonly WorkStore _work;
 
-    public ConversationStore(IDbContextFactory<GoblinDbContext> dbFactory) => _dbFactory = dbFactory;
+    public ConversationStore(IDbContextFactory<GoblinDbContext> dbFactory, WorkStore work)
+    {
+        _dbFactory = dbFactory;
+        _work = work;
+    }
 
     public async Task<ConversationView[]> ListAsync(CancellationToken token = default)
     {
@@ -118,9 +127,23 @@ public sealed class ConversationStore
 
     public async Task<ConversationView> ApplyAsync(ConversationCommand command)
     {
-        if (command.ConversationId <= 0 || command.MessageId <= 0 || command.Text?.Length > 4000)
+        if (command.ConversationId <= 0 || command.MessageId <= 0 || command.Text?.Length > 4000 ||
+            command.ProjectId <= 0 || command.ProjectId is not null && command.WorkId is null)
             throw new ApplicationFailure("invalid_command");
         await using GoblinDbContext db = await _dbFactory.CreateDbContextAsync();
+        string? description = null;
+        string? title = null;
+        if (command.WorkId is { } proposedId)
+        {
+            if (proposedId <= 0) throw new ApplicationFailure("invalid_command");
+            bool linked = await db.Conversations.AnyAsync(x => x.Id == command.ConversationId && x.WorkId != null);
+            if (!linked)
+            {
+                description = await db.ConversationMessages.Where(x => x.ConversationId == command.ConversationId)
+                    .OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).Select(x => x.Body).FirstOrDefaultAsync() ?? command.Text;
+                title = await _work.GenerateTitleAsync(description, default);
+            }
+        }
         await using IDbContextTransaction transaction = await ApplicationTransaction.BeginAsync(db, default);
         Persistence.Entities.Conversation? conversation = await db.Conversations.SingleOrDefaultAsync(x => x.Id == command.ConversationId);
         if (conversation is null)
@@ -141,13 +164,27 @@ public sealed class ConversationStore
             await db.SaveChangesAsync();
             Persistence.Entities.ConversationMessage[] messages = await db.ConversationMessages.Where(x => x.ConversationId == conversation.Id)
                 .OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToArrayAsync();
-            var work = new WorkItem(workId, messages[0].Body, DateTimeOffset.UtcNow);
-            work.Assign(WorkStore.DefaultAgentId, DateTimeOffset.UtcNow);
+            if (title is null || messages.FirstOrDefault()?.Body != description)
+                throw new ApplicationFailure("work_changed");
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            var work = new WorkItem(workId, messages[0].Body, now, title);
+            work.Assign(WorkStore.DefaultAgentId, now);
             foreach (Persistence.Entities.ConversationMessage? message in messages.Skip(1))
                 work.AddContext(await IdentitySequence.NextAsync(db, IdentityKind.Event), message.Body, message.CreatedAt);
-            db.WorkItems.Add(WorkStatePersistence.Create(work, DateTimeOffset.UtcNow));
+            Persistence.Entities.WorkItem row = WorkStatePersistence.Create(work, now);
+            if (command.ProjectId is { } projectId)
+            {
+                if (!await db.GithubRepositories.AnyAsync(x => x.Id == projectId && x.Enabled))
+                    throw new ApplicationFailure("project_unavailable");
+                row.GitRepositoryId = projectId;
+            }
+            db.WorkItems.Add(row);
             conversation.WorkId = workId;
         }
+        else if (command.WorkId is { } requested && conversation.WorkId is { } tracked &&
+            (requested != tracked || command.ProjectId != await db.WorkItems.Where(x => x.Id == tracked)
+                .Select(x => x.GitRepositoryId).SingleAsync()))
+            throw new ApplicationFailure("command_id_reused");
         else if (conversation.WorkId is { } linked && existing is null && !string.IsNullOrWhiteSpace(command.Text))
         {
             Persistence.Entities.WorkItem row = await db.WorkItems.SingleAsync(x => x.Id == linked);

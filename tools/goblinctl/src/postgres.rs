@@ -23,7 +23,13 @@ use std::path::PathBuf;
 use std::process::Command;
 
 mod access;
+mod port;
 mod windows;
+
+enum PortConflictPolicy {
+    Report,
+    TakeOver,
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, ValueEnum)]
 #[serde(rename_all = "lowercase")]
@@ -251,6 +257,34 @@ impl Store {
         port: Option<u16>,
         access: Access,
     ) -> Result<Client> {
+        self.connect_with_policy(name, source, port, access, PortConflictPolicy::Report)
+    }
+
+    /// Allow takeover of the explicitly selected local forwarding port.
+    pub fn connect_forcing_port(
+        &self,
+        name: &str,
+        source: Option<Source>,
+        port: u16,
+        access: Access,
+    ) -> Result<Client> {
+        self.connect_with_policy(
+            name,
+            source,
+            Some(port),
+            access,
+            PortConflictPolicy::TakeOver,
+        )
+    }
+
+    fn connect_with_policy(
+        &self,
+        name: &str,
+        source: Option<Source>,
+        port: Option<u16>,
+        access: Access,
+        policy: PortConflictPolicy,
+    ) -> Result<Client> {
         let directory = self.directory(name)?;
         let _lock = self.lock(&directory)?;
         let previous = if directory.join("profile.json").exists() {
@@ -301,16 +335,40 @@ impl Store {
         for role in access.roles() {
             fetch_certificate(&profile.source, *role, &ca, stage.path())?;
         }
-        let forwarding = access::connect(&directory, &profile)?;
         let staged = Client {
             profile: profile.clone(),
             directory: stage.path().to_owned(),
         };
+        if matches!(profile.source, Source::Local) {
+            for role in access.roles() {
+                staged.verify(*role, profile.port())?;
+            }
+        }
+        let source_arg = match &profile.source {
+            Source::Local => "--local".to_owned(),
+            Source::Ssh { destination } => format!("--ssh '{destination}'"),
+        };
+        let role_arg = match access {
+            Access::App => "",
+            Access::Admin => " --role admin",
+            Access::Both => " --role both",
+        };
+        let executable = std::env::args_os()
+            .next()
+            .unwrap_or_else(|| "goblinctl".into());
+        let executable = executable.to_string_lossy();
+        let executable = if executable
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"./_-".contains(&byte))
+        {
+            executable.into_owned()
+        } else {
+            format!("'{}'", executable.replace('\'', "'\\''"))
+        };
+        let retry = format!("{executable} db connect {name} {source_arg}{role_arg}");
+        let forwarding = access::connect(&directory, &profile, policy, &retry)?;
         for role in access.roles() {
-            staged.verify(*role, profile.port())?;
-            if matches!(profile.source, Source::Local)
-                && let Some(port) = profile.forward_port
-            {
+            if let Some(port) = profile.forward_port {
                 staged.verify(*role, port)?;
             }
         }
@@ -338,6 +396,11 @@ impl Store {
             0o600,
         )?;
         forwarding.commit();
+        if let Source::Local = profile.source
+            && let Some(port) = profile.forward_port
+        {
+            println!("Forwarding localhost:{port} to localhost:5432. PostgreSQL TLS check passed.");
+        }
         let client = Client { profile, directory };
         if access
             .roles()

@@ -54,14 +54,14 @@ After setup:
 
 - Open `goblinUrl`, for example `https://goblin-prod.southeastasia.cloudapp.azure.com`,
   and enter your Goblin password.
-- **Settings → Tools → Cluster** opens read-only Headlamp at
+- **Settings → System → Cluster** opens read-only Headlamp at
   `<goblinUrl>/headlamp/` with the same password. See [cluster access](../../docs/logging.md#cluster-view).
-- **Settings → Tools → Logs** opens saved application logs at
+- **Settings → System → Logs** opens saved application logs at
   `<goblinUrl>/logs/`. See [logging](../../docs/logging.md).
 - [Database setup](../../docs/database.md#installation-and-certificates) covers
   PostgreSQL repair and certificates. [Execution hosting](../../docs/execution-hosting.md)
   covers repository execution and GitHub sign-in. For developer database access
-  through an SSH tunnel from WSL, follow [the PostgreSQL Azure workflow](../../docs/database.md#azure-development).
+  through an SSH tunnel from WSL, follow [the PostgreSQL Azure workflow](../../docs/database.md#connect-from-wsl-over-ssh).
 
 ## Verify
 

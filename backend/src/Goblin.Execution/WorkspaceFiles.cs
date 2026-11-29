@@ -28,25 +28,8 @@ public static class WorkspaceFiles
         root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
         if (requested is not null)
         {
-            if (requested.Length > 1024 || Path.IsPathRooted(requested) || requested.Split('/').Any(x => x is ".." or "." or ""))
-                throw new IOException("Invalid workspace path.");
-            string path = root;
-            foreach (string part in requested.Split('/'))
-            {
-                path = Path.Combine(path, part);
-                if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) throw new IOException("Workspace links cannot be opened.");
-            }
-            if (Hidden(requested) || !File.Exists(path)) throw new IOException("Workspace file is unavailable.");
-            RequireRegularFile(path);
-            using FileStream file = File.OpenRead(path);
-            byte[] buffer = new byte[1024 * 1024 + 1];
-            int size = 0, read;
-            while ((read = file.Read(buffer, size, buffer.Length - size)) > 0)
-            {
-                size += read;
-                if (size == buffer.Length) throw new IOException("Workspace file is too large to preview.");
-            }
-            return new() { Path = requested, Text = Encoding.UTF8.GetString(buffer, 0, size) };
+            if (Hidden(requested)) throw new IOException("Workspace file is unavailable.");
+            return ReadPrivateFile(root, requested, 1024 * 1024);
         }
         var files = new List<WorkspaceFileEntry>();
         bool truncated = false;
@@ -67,6 +50,24 @@ public static class WorkspaceFiles
         }
         Add(root);
         return new() { Files = [.. files], Truncated = truncated };
+    }
+
+    internal static WorkspaceFilesResponse ReadPrivateFile(string root, string requested, int limit)
+    {
+        if (requested.Length > 1024 || Path.IsPathRooted(requested) || requested.Split('/').Any(x => x is ".." or "." or ""))
+            throw new IOException("Invalid workspace path.");
+        string path = root;
+        foreach (string part in requested.Split('/'))
+        {
+            path = Path.Combine(path, part);
+            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) throw new IOException("Workspace links cannot be opened.");
+        }
+        RequireRegularFile(path);
+        using FileStream file = File.OpenRead(path);
+        byte[] buffer = new byte[limit + 1];
+        int size = file.ReadAtLeast(buffer, buffer.Length, false);
+        if (size == buffer.Length) throw new IOException("Workspace file is too large to preview.");
+        return new() { Path = requested, Text = Encoding.UTF8.GetString(buffer, 0, size) };
     }
 
     private static void RequireRegularFile(string path)

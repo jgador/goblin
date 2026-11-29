@@ -42,7 +42,7 @@ public sealed class ChatGptHttpTests
         var view = new WorkView(4, now, now, new WorkSnapshot
         {
             Id = 11,
-            Objective = "Full objective",
+            Description = "Full description",
             Attempts = [],
             History = [],
             Decisions = [],
@@ -184,33 +184,34 @@ public sealed class ChatGptHttpTests
         var actions = new Dictionary<WorkAction, string>
         {
             [WorkAction.Create] = "goblin_create_work",
+            [WorkAction.RunInProject] = "goblin_run_work_in_project",
+            [WorkAction.Rename] = "goblin_rename_work",
             [WorkAction.Assign] = "goblin_assign_work",
             [WorkAction.AddContext] = "goblin_add_work_context",
             [WorkAction.Execute] = "goblin_execute_work",
             [WorkAction.Answer] = "goblin_answer_work_question",
             [WorkAction.RequestChanges] = "goblin_request_work_changes",
+            [WorkAction.FollowUp] = "goblin_follow_up_work",
             [WorkAction.Approve] = "goblin_approve_work_result",
             [WorkAction.Cancel] = "goblin_cancel_work",
             [WorkAction.Reconcile] = "goblin_reconcile_work",
-            [WorkAction.Retry] = "goblin_retry_work",
-            [WorkAction.PrepareGitRepository] = "goblin_prepare_work_repository",
-            [WorkAction.AuthorizeGitRepository] = "goblin_authorize_work_repository",
-            [WorkAction.DenyGitRepository] = "goblin_deny_work_repository"
+            [WorkAction.Retry] = "goblin_retry_work"
         };
-        Assert.Equal(Enum.GetValues<WorkAction>().Order(), actions.Keys.Order());
+        WorkAction[] nonPluginActions = [WorkAction.CreateAndRun, WorkAction.PublishCheckpoint, WorkAction.ReconcilePublication,
+            WorkAction.PrepareGitRepository, WorkAction.AuthorizeGitRepository, WorkAction.DenyGitRepository];
+        Assert.Equal(Enum.GetValues<WorkAction>().Except(nonPluginActions).Order(), actions.Keys.Order());
         Assert.Equal(actions.Values.Concat(new[] { "goblin_get_work", "goblin_get_work_result", "goblin_get_work_section",
-            "goblin_list_agents", "goblin_list_repositories", "goblin_list_available_repositories", "goblin_list_work", "goblin_ping", "goblin_reserve_work_ids",
+            "goblin_list_agents", "goblin_list_repositories", "goblin_list_available_repositories", "goblin_list_work", "goblin_list_projects", "goblin_ping", "goblin_reserve_work_ids",
             "goblin_suggest_work_repositories" }).Order(), tools.Select(t => t.Name).Order());
         foreach (McpClientTool tool in tools)
         {
             bool writes = actions.ContainsValue(tool.Name) || tool.Name == "goblin_reserve_work_ids";
             Assert.Equal(!writes, tool.ProtocolTool.Annotations?.ReadOnlyHint);
             bool destructive = tool.Name is "goblin_add_work_context" or "goblin_execute_work" or "goblin_answer_work_question"
-                or "goblin_cancel_work" or "goblin_reconcile_work" or "goblin_retry_work" or "goblin_prepare_work_repository"
-                or "goblin_authorize_work_repository" or "goblin_deny_work_repository";
+                or "goblin_cancel_work" or "goblin_reconcile_work" or "goblin_retry_work" or "goblin_follow_up_work" or "goblin_run_work_in_project";
             Assert.Equal(destructive, tool.ProtocolTool.Annotations?.DestructiveHint);
-            Assert.Equal(destructive && tool.Name != "goblin_deny_work_repository" ||
-                tool.Name == "goblin_list_available_repositories", tool.ProtocolTool.Annotations?.OpenWorldHint);
+            Assert.Equal(destructive ||
+                tool.Name is "goblin_list_available_repositories" or "goblin_create_work", tool.ProtocolTool.Annotations?.OpenWorldHint);
             Assert.Equal(tool.Name != "goblin_ping" && tool.Name != "goblin_reserve_work_ids", tool.ProtocolTool.Annotations?.IdempotentHint);
             Assert.NotNull(tool.ProtocolTool.OutputSchema);
             Assert.NotNull(tool.ProtocolTool.Meta?["securitySchemes"]);
@@ -223,7 +224,7 @@ public sealed class ChatGptHttpTests
             Assert.Equal("string", properties.GetProperty("commandId").GetProperty("type").GetString());
             Assert.Equal("string", properties.GetProperty("workId").GetProperty("type").GetString());
             if (name == "goblin_create_work")
-                Assert.Equal("string", properties.GetProperty("objective").GetProperty("type").GetString());
+                Assert.Equal("string", properties.GetProperty("description").GetProperty("type").GetString());
             else
                 Assert.Equal("integer", properties.GetProperty("expectedVersion").GetProperty("type").GetString());
         }

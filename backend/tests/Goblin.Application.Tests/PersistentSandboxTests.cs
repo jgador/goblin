@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -110,7 +111,7 @@ public sealed class PersistentSandboxTests
         WorkItem work = Running(1, 10, plane.Host);
         await plane.Host.StartAsync(work.Snapshot(), default);
         await StopAsync(work, plane.Host);
-        plane.Resources.Remove("/api/v1/namespaces/agents/persistentvolumeclaims/work-1");
+        plane.Resources.TryRemove("/api/v1/namespaces/agents/persistentvolumeclaims/work-1", out _);
         work.RetryExecution(11, work.CurrentAttempt!.Target, Now); work.TryClaimExecution(11, 101, plane.Host.EnvironmentFor(1, 11), Now);
         await Assert.ThrowsAsync<IOException>(() => plane.Host.StartAsync(work.Snapshot(), default));
         Assert.DoesNotContain(plane.Resources.Keys, x => x.Contains("/persistentvolumeclaims/", StringComparison.Ordinal));
@@ -124,15 +125,17 @@ public sealed class PersistentSandboxTests
         WorkItem work = Running(1, 10, plane.Host);
         await plane.Host.StartAsync(work.Snapshot(), default); await StopAsync(work, plane.Host);
         WorkItem other = Running(2, 20, plane.Host);
-        await Assert.ThrowsAsync<IOException>(() => plane.Host.StartAsync(other.Snapshot(), default));
+        await Assert.ThrowsAsync<WorkspaceCapacityException>(() => plane.Host.StartAsync(other.Snapshot(), default));
         Assert.Single(plane.Resources.Keys, x => x.Contains("/persistentvolumeclaims/", StringComparison.Ordinal));
         work.RetryExecution(11, work.CurrentAttempt!.Target, Now); work.TryClaimExecution(11, 101, plane.Host.EnvironmentFor(1, 11), Now);
         await plane.Host.StartAsync(work.Snapshot(), default);
         Assert.Equal("Running", plane.Sandbox["spec"]!["operatingMode"]!.GetValue<string>());
     }
 
-    [Fact]
-    public async Task CompletedWorkVolumeIsNotDeletedToMakeRoomForAnotherWork()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClosingWorkReclaimsOnlyItsVolumeAndFreesCapacity(bool approve)
     {
         await using ControlPlane plane = await ControlPlane.StartAsync();
         WorkItem work = Running(1, 10, plane.Host);
@@ -143,10 +146,29 @@ public sealed class PersistentSandboxTests
         work.RequireCleanup(10, 100, Now);
         await plane.Host.CleanupAsync(work.Snapshot(), default);
         work.ConfirmCleanup(10, 100, Now);
-        work.ApproveResult(10, Now);
-        await Assert.ThrowsAsync<IOException>(() => plane.Host.StartAsync(Running(2, 20, plane.Host).Snapshot(), default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => plane.Host.DeleteClosedWorkspaceAsync(work.Snapshot(), default));
         Assert.Equal(volume, plane.VolumeUid);
-        Assert.Single(plane.Resources.Keys, x => x.Contains("/persistentvolumeclaims/", StringComparison.Ordinal));
+        if (approve) work.ApproveResult(10, Now);
+        else work.RequestCancellation(Now);
+        await plane.Host.DeleteClosedWorkspaceAsync(work.Snapshot(), default);
+        await plane.Host.DeleteClosedWorkspaceAsync(work.Snapshot(), default);
+        Assert.DoesNotContain(plane.Resources.Keys, x => x.Contains("/persistentvolumeclaims/", StringComparison.Ordinal));
+        Assert.Equal("stopped", plane.Sandbox["metadata"]!["labels"]!["goblin-phase"]!.GetValue<string>());
+        await plane.Host.StartAsync(Running(2, 20, plane.Host).Snapshot(), default);
+        Assert.Contains("/api/v1/namespaces/agents/persistentvolumeclaims/work-2", plane.Resources.Keys);
+    }
+
+    [Fact]
+    public async Task ClosedWorkspaceDeletionRefusesAVolumeThatChangesAfterTheOwnershipCheck()
+    {
+        await using ControlPlane plane = await ControlPlane.StartAsync();
+        WorkItem work = Running(1, 10, plane.Host);
+        await plane.Host.StartAsync(work.Snapshot(), default);
+        await StopAsync(work, plane.Host);
+        work.RequestCancellation(Now);
+        plane.ReplaceVolumeBeforeDelete = true;
+        await Assert.ThrowsAsync<IOException>(() => plane.Host.DeleteClosedWorkspaceAsync(work.Snapshot(), default));
+        Assert.Contains("/api/v1/namespaces/agents/persistentvolumeclaims/work-1", plane.Resources.Keys);
     }
 
     [Fact]
@@ -200,7 +222,7 @@ public sealed class PersistentSandboxTests
 
     private static WorkItem Running(long id, long attempt, SandboxHost host)
     {
-        var work = new WorkItem(id, "Edit repository", Now); work.Assign(1, Now);
+        var work = new WorkItem(id, "Edit repository", Now, "Test work"); work.Assign(1, Now);
         work.QueueExecution(attempt, new("codex", 1, gitRepository: new("owner/repo", "Goblin", "goblin@example.test")), Now);
         work.TryClaimExecution(attempt, 100, host.EnvironmentFor(id, attempt), Now); return work;
     }
@@ -214,22 +236,34 @@ public sealed class PersistentSandboxTests
         work.ConfirmCleanup(attempt.Id, attempt.OwnerId.Value, Now);
     }
 
-    private sealed class ControlPlane : IAsyncDisposable
+    internal sealed class ControlPlane : IAsyncDisposable
     {
         private readonly WebApplication _server;
         private readonly string _auth;
         private readonly KubernetesApi _api;
         private int _version;
 
-        public Dictionary<string, JsonNode> Resources { get; } = [];
-        public Broker Broker { get; } = new();
+        public ConcurrentDictionary<string, JsonNode> Resources { get; } = new();
+        internal Broker Broker { get; } = new();
         public SandboxHost Host { get; }
         public bool ConflictOnActivation { get; set; }
         public bool FailPodReads { get; set; }
+        public bool ReplaceVolumeBeforeDelete { get; set; }
         public string? Logs { get; set; }
         public int Mutations { get; private set; }
         public JsonNode Sandbox => Resources["/apis/agents.x-k8s.io/v1beta1/namespaces/agents/sandboxes/work-1"];
         public string VolumeUid => Resources["/api/v1/namespaces/agents/persistentvolumeclaims/work-1"]["metadata"]!["uid"]!.GetValue<string>();
+
+        internal SandboxHost CreateHost(IExecutionHost textHost, IGitRepositoryBroker broker, IWorkspaceCheckpoints checkpoints) =>
+            new(_api, new("agents", "image", _auth, "http://repository"), textHost, broker, checkpoints);
+
+        internal void CompletePod(long workId)
+        {
+            string key = $"/api/v1/namespaces/agents/pods/work-{workId}";
+            JsonNode pod = Resources[key].DeepClone();
+            pod["status"]!["phase"] = "Succeeded";
+            Resources[key] = pod;
+        }
 
         private ControlPlane(WebApplication server)
         {
@@ -276,7 +310,18 @@ public sealed class PersistentSandboxTests
                 { context.Response.StatusCode = 409; return; }
                 Merge(saved, body!);
             }
-            else if (method == "DELETE") { Resources.Remove(path); Mutations++; await context.Response.WriteAsync("{}"); return; }
+            else if (method == "DELETE")
+            {
+                if (path.Contains("/persistentvolumeclaims/", StringComparison.Ordinal))
+                {
+                    JsonNode metadata = Resources[path]["metadata"]!;
+                    Assert.NotNull(body?["preconditions"]?["resourceVersion"]);
+                    if (ReplaceVolumeBeforeDelete) metadata["resourceVersion"] = (++_version).ToString();
+                    if (body!["preconditions"]!["resourceVersion"]!.GetValue<string>() != metadata["resourceVersion"]!.GetValue<string>())
+                    { context.Response.StatusCode = 409; return; }
+                }
+                Resources.TryRemove(path, out _); Mutations++; await context.Response.WriteAsync("{}"); return;
+            }
             JsonNode value = Resources[path];
             value["metadata"]!["resourceVersion"] = (++_version).ToString(); Mutations++;
             if (path.Contains("/sandboxes/", StringComparison.Ordinal))
@@ -284,7 +329,7 @@ public sealed class PersistentSandboxTests
                 string pod = "/api/v1/namespaces/agents/pods/" + value["metadata"]!["name"]!.GetValue<string>();
                 if (value["spec"]!["operatingMode"]!.GetValue<string>() == "Running")
                     Resources[pod] = new JsonObject { ["metadata"] = value["metadata"]!.DeepClone(), ["spec"] = value["spec"]!["podTemplate"]!["spec"]!.DeepClone(), ["status"] = new JsonObject { ["phase"] = "Running" } };
-                else Resources.Remove(pod);
+                else Resources.TryRemove(pod, out _);
             }
             await context.Response.WriteAsJsonAsync(value);
         }
@@ -299,7 +344,7 @@ public sealed class PersistentSandboxTests
         public async ValueTask DisposeAsync() { _api.Dispose(); await _server.DisposeAsync(); Directory.Delete(_auth, true); }
     }
 
-    private sealed class Broker : IGitRepositoryBroker
+    internal sealed class Broker : IGitRepositoryBroker
     {
         public int Stops { get; private set; }
 

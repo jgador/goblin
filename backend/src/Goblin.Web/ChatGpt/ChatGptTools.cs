@@ -82,7 +82,7 @@ internal sealed class ChatGptTools
     [McpServerTool(Name = "goblin_get_work", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(ChatGptWorkOverview))]
     [McpMeta("securitySchemes", JsonValue = OAuth)]
-    [Description("Get any Work item's full objective, current status, attention, version, agent, and repository decision. Use version for commands and paged section reads.")]
+    [Description("Get any Work item's full description, current status, attention, version, agent, and repository decision. Use version for commands and paged section reads.")]
     public Task<CallToolResult> GetAsync(string workId, CancellationToken token) =>
         RunAsync(async () =>
         {
@@ -160,13 +160,28 @@ internal sealed class ChatGptTools
     [McpServerTool(Name = "goblin_suggest_work_repositories", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(ChatGptRepositorySuggestions))]
     [McpMeta("securitySchemes", JsonValue = OAuth)]
-    [Description("Find repository names referenced by a Work objective or context. Use a full owner/repository name to resolve ambiguity before preparing repository access.")]
+    [Description("Find repository names referenced by a Work description or context. Use a full owner/repository name to resolve ambiguity before preparing repository access.")]
     public Task<CallToolResult> SuggestRepositoriesAsync(string workId, CancellationToken token) => RunAsync(async () =>
     {
         long id = Id(workId);
         WorkStore store = _services.GetRequiredService<WorkStore>();
         return new ChatGptRepositorySuggestions
         { WorkId = ChatGptWorkOverview.Id(id), Repositories = await store.GitRepositorySuggestionsAsync((await store.GetAsync(id, token)).Work, token) };
+    }, token);
+
+    [McpServerTool(Name = "goblin_list_projects", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(ChatGptProjects))]
+    [McpMeta("securitySchemes", JsonValue = OAuth)]
+    [Description("List enabled Goblin projects and their repository and base branch. Use the project ID when creating repository Work.")]
+    public Task<CallToolResult> ListProjectsAsync(CancellationToken token) => RunAsync(async () => new ChatGptProjects
+    {
+        Projects = [.. (await _services.GetRequiredService<GitHubStore>().GitRepositoriesAsync(token)).Where(x => x.Enabled)
+            .Select(x => new ChatGptProject
+            {
+                ProjectId = ChatGptWorkOverview.Id(x.Id),
+                Repository = x.Name,
+                BaseBranch = x.ProjectBaseBranch ?? x.DefaultBranch
+            })]
     }, token);
 
     [McpServerTool(Name = "goblin_reserve_work_ids", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false,
@@ -184,12 +199,27 @@ internal sealed class ChatGptTools
         };
     }, token);
 
-    [McpServerTool(Name = "goblin_create_work", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false,
+    [McpServerTool(Name = "goblin_create_work", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true,
         UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
     [McpMeta("securitySchemes", JsonValue = OAuth)]
-    [Description("Create Work with the default agent. First reserve both a command ID and a Work ID with goblin_reserve_work_ids(forCreate: true). Reuse the same IDs and objective after a disconnect.")]
-    public Task<CallToolResult> CreateAsync(string commandId, string workId, string objective, CancellationToken token) =>
-        ApplyAsync(new(Id(commandId), Id(workId), WorkAction.Create) { Text = objective }, token);
+    [Description("Create Work with a Codex-generated title and the default agent. Use the user's original request or question as the description. Goblin needs a connected Codex account. First reserve both a command ID and a Work ID with goblin_reserve_work_ids(forCreate: true). Reuse the same IDs and description after a disconnect.")]
+    public Task<CallToolResult> CreateAsync(string commandId, string workId, string description, CancellationToken token,
+        [Description("Optional project ID from goblin_list_projects. Project Work keeps changes local for review.")] string? projectId = null) =>
+        ApplyAsync(WorkCommands.Create(Id(commandId), Id(workId), description, projectId is null ? null : Id(projectId)), token);
+
+    [McpServerTool(Name = "goblin_run_work_in_project", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true,
+        UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
+    [McpMeta("securitySchemes", JsonValue = OAuth)]
+    [Description("Run existing unassigned Work in the project explicitly chosen by the user. Use the project ID from goblin_list_projects, the latest Work version, and a reserved command ID. Results stay local for review in Goblin.")]
+    public Task<CallToolResult> RunInProjectAsync(string commandId, string workId, long expectedVersion, string projectId, CancellationToken token) =>
+        ApplyAsync(new(Id(commandId), Id(workId), WorkAction.RunInProject) { ExpectedVersion = expectedVersion, ProjectId = Id(projectId) }, token);
+
+    [McpServerTool(Name = "goblin_rename_work", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
+    [McpMeta("securitySchemes", JsonValue = OAuth)]
+    [Description("Rename Work using its latest version and a reserved command ID. Enter a single-line title of up to 90 characters.")]
+    public Task<CallToolResult> RenameAsync(string commandId, string workId, long expectedVersion, string title, CancellationToken token) =>
+        ApplyAsync(new(Id(commandId), Id(workId), WorkAction.Rename) { ExpectedVersion = expectedVersion, Text = title }, token);
 
     [McpServerTool(Name = "goblin_assign_work", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
@@ -208,17 +238,15 @@ internal sealed class ChatGptTools
     [McpServerTool(Name = "goblin_execute_work", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true,
         UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
     [McpMeta("securitySchemes", JsonValue = OAuth)]
-    [Description("Queue the first execution for Work. Use the latest version and a reserved command ID. Optional repository, model, and delivery selections follow the same Goblin approval rules. Accepted execution survives a disconnect.")]
+    [Description("Queue the first execution for Work. Use the latest version and a reserved command ID. Work inherits its project. The model and reasoning effort are optional. Accepted execution survives a disconnect.")]
     public Task<CallToolResult> ExecuteAsync(string commandId, string workId, long expectedVersion, CancellationToken token,
-        ChatGptRepositorySelectionInput? repository = null, string? model = null, string? reasoningEffort = null,
-        bool modelSelectionProvided = false, ChatGptDeliveryInput? delivery = null) =>
-        ApplyAsync(ExecutionCommand(commandId, workId, WorkAction.Execute, expectedVersion, repository, model,
-            reasoningEffort, modelSelectionProvided, delivery), token);
+        string? model = null, string? reasoningEffort = null, bool modelSelectionProvided = false) =>
+        ApplyAsync(ExecutionCommand(commandId, workId, WorkAction.Execute, expectedVersion, model, reasoningEffort, modelSelectionProvided), token);
 
     [McpServerTool(Name = "goblin_answer_work_question", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true,
         UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
     [McpMeta("securitySchemes", JsonValue = OAuth)]
-    [Description("Answer a pending Work question using its decision ID from the Decisions section. The answer may resume execution or require repository authorization. Use the latest version and a reserved command ID.")]
+    [Description("Answer a pending Work question using its decision ID from the Decisions section. The answer may resume execution or ask the user to choose a project. Use the latest version and a reserved command ID.")]
     public Task<CallToolResult> AnswerAsync(string commandId, string workId, long expectedVersion, string decisionId,
         string answer, CancellationToken token) => ApplyAsync(new(Id(commandId), Id(workId), WorkAction.Answer)
         { ExpectedVersion = expectedVersion, DecisionId = Id(decisionId), Text = answer }, token);
@@ -230,6 +258,19 @@ internal sealed class ChatGptTools
     public Task<CallToolResult> RequestChangesAsync(string commandId, string workId, long expectedVersion, string attemptId,
         string feedback, CancellationToken token) => ApplyAsync(new(Id(commandId), Id(workId), WorkAction.RequestChanges)
         { ExpectedVersion = expectedVersion, AttemptId = Id(attemptId), Text = feedback }, token);
+
+    [McpServerTool(Name = "goblin_follow_up_work", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true,
+        UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
+    [McpMeta("securitySchemes", JsonValue = OAuth)]
+    [Description("Send a follow-up to the result under review. Use its attempt ID, the latest Work version, and a reserved command ID. Project Work keeps changes local for review.")]
+    public Task<CallToolResult> FollowUpAsync(string commandId, string workId, long expectedVersion, string attemptId,
+        string feedback, CancellationToken token) => ApplyAsync(
+        new(Id(commandId), Id(workId), WorkAction.FollowUp)
+        {
+            ExpectedVersion = expectedVersion,
+            AttemptId = Id(attemptId),
+            Text = feedback
+        }, token);
 
     [McpServerTool(Name = "goblin_approve_work_result", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
@@ -256,53 +297,18 @@ internal sealed class ChatGptTools
     [McpServerTool(Name = "goblin_retry_work", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true,
         UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
     [McpMeta("securitySchemes", JsonValue = OAuth)]
-    [Description("Explicitly retry failed Work after attending to the failure and reconciling any uncertain execution. Optional repository, model, and delivery selections obey Goblin approval rules. Use the latest version and a reserved command ID.")]
+    [Description("Explicitly retry failed Work after attending to the failure and reconciling any uncertain execution. Work inherits its project. The model and reasoning effort are optional. Use the latest version and a reserved command ID.")]
     public Task<CallToolResult> RetryAsync(string commandId, string workId, long expectedVersion, CancellationToken token,
-        ChatGptRepositorySelectionInput? repository = null, string? model = null, string? reasoningEffort = null,
-        bool modelSelectionProvided = false, ChatGptDeliveryInput? delivery = null) =>
-        ApplyAsync(ExecutionCommand(commandId, workId, WorkAction.Retry, expectedVersion, repository, model,
-            reasoningEffort, modelSelectionProvided, delivery), token);
-
-    [McpServerTool(Name = "goblin_prepare_work_repository", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true,
-        UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
-    [McpMeta("securitySchemes", JsonValue = OAuth)]
-    [Description("Prepare a repository choice for Work awaiting repository setup. Use the full owner/repository name, the latest Work version, and a reserved command ID. Goblin may require an explicit authorization before execution.")]
-    public Task<CallToolResult> PrepareRepositoryAsync(string commandId, string workId, long expectedVersion,
-        string repositoryName, CancellationToken token, string? gitAuthorName = null, string? gitAuthorEmail = null,
-        ChatGptDeliveryInput? delivery = null) => ApplyAsync(new(Id(commandId), Id(workId), WorkAction.PrepareGitRepository)
-        {
-            ExpectedVersion = expectedVersion,
-            Text = repositoryName,
-            GitRepository = new(repositoryName, gitAuthorName, gitAuthorEmail),
-            Delivery = delivery?.ToCore()
-        }, token);
-
-    [McpServerTool(Name = "goblin_authorize_work_repository", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true,
-        UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
-    [McpMeta("securitySchemes", JsonValue = OAuth)]
-    [Description("Authorize the pending repository operation shown by goblin_get_work, including its repository, branch, push, and pull request settings. Use that authorization ID, the latest Work version, and a reserved command ID.")]
-    public Task<CallToolResult> AuthorizeRepositoryAsync(string commandId, string workId, long expectedVersion,
-        string authorizationId, CancellationToken token) => ApplyAsync(new(Id(commandId), Id(workId), WorkAction.AuthorizeGitRepository)
-        { ExpectedVersion = expectedVersion, AuthorizationId = Id(authorizationId) }, token);
-
-    [McpServerTool(Name = "goblin_deny_work_repository", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false,
-        UseStructuredContent = true, OutputSchemaType = typeof(ChatGptCommandReply))]
-    [McpMeta("securitySchemes", JsonValue = OAuth)]
-    [Description("Deny a pending repository operation shown by goblin_get_work. Use that authorization ID, the latest Work version, and a reserved command ID.")]
-    public Task<CallToolResult> DenyRepositoryAsync(string commandId, string workId, long expectedVersion,
-        string authorizationId, CancellationToken token) => ApplyAsync(new(Id(commandId), Id(workId), WorkAction.DenyGitRepository)
-        { ExpectedVersion = expectedVersion, AuthorizationId = Id(authorizationId) }, token);
+        string? model = null, string? reasoningEffort = null, bool modelSelectionProvided = false) =>
+        ApplyAsync(ExecutionCommand(commandId, workId, WorkAction.Retry, expectedVersion, model, reasoningEffort, modelSelectionProvided), token);
 
     private static WorkCommand ExecutionCommand(string commandId, string workId, WorkAction action, long expectedVersion,
-        ChatGptRepositorySelectionInput? repository, string? model, string? reasoningEffort,
-        bool modelSelectionProvided, ChatGptDeliveryInput? delivery) => new(Id(commandId), Id(workId), action)
+        string? model, string? reasoningEffort, bool modelSelectionProvided) => new(Id(commandId), Id(workId), action)
         {
             ExpectedVersion = expectedVersion,
-            GitRepository = repository is null ? null : new(repository.Name, repository.GitAuthorName, repository.GitAuthorEmail),
             Model = model,
             ReasoningEffort = reasoningEffort,
-            ModelSelectionProvided = modelSelectionProvided,
-            Delivery = delivery?.ToCore()
+            ModelSelectionProvided = modelSelectionProvided
         };
 
     private Task<CallToolResult> ApplyAsync(WorkCommand application, CancellationToken token) => RunAsync(async () =>
@@ -371,22 +377,6 @@ internal sealed class ChatGptTools
         "Artifacts" => ChatGptWorkSection.Artifacts,
         _ => throw new PublicError("invalid_section", "Choose History, Attempts, Decisions, Messages, Results, or Artifacts.")
     };
-}
-
-internal sealed class ChatGptRepositorySelectionInput
-{
-    public required string Name { get; init; }
-    public string? GitAuthorName { get; init; }
-    public string? GitAuthorEmail { get; init; }
-}
-
-internal sealed class ChatGptDeliveryInput
-{
-    public string? BaseBranch { get; init; }
-    public bool Push { get; init; }
-    public bool OpenPullRequest { get; init; }
-
-    public GitDeliveryIntent ToCore() => new(BaseBranch, Push, OpenPullRequest);
 }
 
 internal sealed class ChatGptPingReply

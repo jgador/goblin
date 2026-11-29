@@ -56,9 +56,18 @@ async function setup(
                     updatedAt: "2026-09-22T00:00:00Z",
                     work: {
                         id: "1",
-                        objective: "Review the release checklist",
+                        title: "Review the release checklist",
+                        description: "Review the release checklist",
                         status: waiting ? "NeedsAttention" : "Ready",
-                        attention: waiting ? { reason: "InputRequired" } : null,
+                        attention: waiting
+                            ? { reason: "RepositoryRequired" }
+                            : null,
+                        repositoryRequest: waiting
+                            ? {
+                                  repositories: ["owner/project"],
+                                  target: { runtime: "codex" },
+                              }
+                            : undefined,
                         agentId: "1",
                         attempts: waiting
                             ? [
@@ -125,7 +134,7 @@ async function setup(
         return route.fulfill({ json: data[path] ?? [] });
     });
     await page.goto("/work?item=1");
-    await expect(page.locator(".detail h2")).toHaveText(
+    await expect(page.locator(".work-description-full")).toHaveText(
         "Review the release checklist",
     );
     return commands;
@@ -232,7 +241,7 @@ test("execution options preserve model and effort across refresh and stay out of
         "aria-label",
         "Options: GPT-6 Luna, reasoning effort: Low",
     );
-    await page.getByRole("button", { name: "Start work", exact: true }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect
         .poll(() =>
             commands.find(
@@ -251,12 +260,15 @@ test("execution options preserve model and effort across refresh and stay out of
         .first()
         .click();
     await expect(picker).toHaveCount(0);
-    await page
-        .getByRole("button", { name: "New conversation", exact: true })
-        .click();
+    await page.getByRole("button", { name: "New chat", exact: true }).click();
     await expect(picker).toHaveCount(0);
+    await page.keyboard.press("Control+k");
     await page
-        .getByRole("button", { name: /Review the release checklist/ })
+        .getByRole("combobox", { name: "Search work and conversations" })
+        .fill("Review the release checklist");
+    await page
+        .getByRole("listbox", { name: "Search results" })
+        .getByRole("option", { name: /Review the release checklist/ })
         .click();
     await page.setViewportSize({ width: 390, height: 844 });
     await picker.click();
@@ -281,10 +293,10 @@ test("saved Work uses its assigned Goblin with a single explicit start action", 
     await expect(page.locator(".work-composer .model-picker")).toHaveCount(0);
     await page.reload();
     await expect(
-        page.getByRole("button", { name: "Start work", exact: true }),
+        page.getByRole("button", { name: "Run", exact: true }),
     ).toBeEnabled();
     expect(commands).toEqual([]);
-    await page.getByRole("button", { name: "Start work", exact: true }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect
         .poll(() => commands)
         .toContainEqual(
@@ -305,14 +317,12 @@ test("disconnected Codex leads to connection setup and returns to Start work", a
     page,
 }) => {
     const commands = await setup(page, { availability: "Disconnected" });
-    await page
-        .getByPlaceholder("Add context to this work…")
-        .fill("Keep this draft");
+    await page.getByPlaceholder("Message Goblin…").fill("Keep this draft");
     await expect(
         page.getByText("Connect Codex so Goblin can start working."),
     ).toBeVisible();
     await expect(
-        page.getByRole("button", { name: "Start work", exact: true }),
+        page.getByRole("button", { name: "Run", exact: true }),
     ).toHaveCount(0);
     await page
         .getByRole("button", { name: "Connect Codex", exact: true })
@@ -332,90 +342,181 @@ test("disconnected Codex leads to connection setup and returns to Start work", a
             ],
         }),
     );
-    await page.getByRole("button", { name: "Back to workspace" }).click();
+    await page.getByRole("button", { name: "Back to Work" }).click();
     await expect(
-        page.getByRole("button", { name: "Start work", exact: true }),
+        page.getByRole("button", { name: "Run", exact: true }),
     ).toBeEnabled();
-    await expect(
-        page.getByPlaceholder("Add context to this work…"),
-    ).toHaveValue("Keep this draft");
+    await expect(page.getByPlaceholder("Message Goblin…")).toHaveValue(
+        "Keep this draft",
+    );
     expect(commands).toEqual([]);
 });
 
-test("repository setup validates locally and keeps the branch and Git identity through navigation", async ({
+test("project settings save a new base branch while keeping the project composer", async ({
     page,
 }) => {
-    const commands = await setup(page);
-    await page.locator("#github-repository-options > summary").click();
-    const start = page.getByRole("button", {
-        name: "Use repository",
-        exact: true,
+    await setup(page);
+    const project = {
+        id: "2",
+        name: "owner/another-project",
+        enabled: true,
+        defaultBranch: "develop",
+    };
+    await page.route("**/api/projects/2", async (route) => {
+        expect(route.request().postDataJSON()).toEqual({
+            baseBranch: "release/docs",
+        });
+        await route.fulfill({
+            json: [{ ...project, projectBaseBranch: "release/docs" }],
+        });
     });
-    await start.click();
-    await expect(
-        page.getByText("Enter the full owner/repository name or GitHub URL.", {
-            exact: true,
-        }),
-    ).toBeVisible();
-    await expect(page.locator("#git-email-error")).not.toBeVisible();
-    await expect(page.getByLabel("Repository", { exact: true })).toBeFocused();
     await page
-        .getByLabel("Repository", { exact: true })
-        .fill("owner/another-project");
-    await page.locator("#github-repository-advanced > summary").click();
-    await page.getByLabel("Base branch").fill("develop");
-    await page.getByLabel("Git actions").selectOption("local");
-    await page.getByLabel("Git commit name (optional)").fill(" ");
-    await page.getByLabel("Git commit email (optional)").fill("invalid");
-    await start.click();
-    await expect(page.getByLabel("Git commit email (optional)")).toBeFocused();
-    await page
-        .getByLabel("Git commit name (optional)")
-        .fill("Release reviewer");
-    await page
-        .getByLabel("Git commit email (optional)")
-        .fill("reviewer@example.com");
-    await page.getByRole("button", { name: "Manage repositories" }).click();
-    await page.getByRole("button", { name: "Back to workspace" }).click();
-    await page.getByRole("button", { name: "New work", exact: true }).click();
-    await page
-        .getByRole("button", { name: /Review the release checklist/ })
+        .getByRole("link", { name: "another-project", exact: true })
         .click();
-    await expect(page.locator("#github-repository-options")).toHaveAttribute(
-        "open",
-        "",
+    await page.getByLabel("Describe the work").fill("Keep this project draft");
+    await page.getByRole("button", { name: "Project settings" }).click();
+    const settings = page.getByRole("dialog", { name: "Project settings" });
+    const branch = settings.getByLabel("Base branch for new Work");
+    await expect(branch).toHaveAttribute("placeholder", "develop");
+    await branch.fill("release/docs");
+    await settings.getByRole("button", { name: "Save" }).click();
+    await expect(settings).toBeHidden();
+    await expect(page.getByText("release/docs", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Describe the work")).toHaveValue(
+        "Keep this project draft",
     );
-    await expect(page.getByLabel("Base branch")).toHaveValue("develop");
-    await expect(page.getByLabel("Git commit name (optional)")).toHaveValue(
-        "Release reviewer",
-    );
-    await expect(page.getByLabel("Git commit email (optional)")).toHaveValue(
-        "reviewer@example.com",
-    );
-    await expect(page.locator(".field-error:visible")).toHaveCount(0);
-    expect(commands).toEqual([]);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(
-        page.getByRole("button", { name: "Show sidebar", exact: true }),
-    ).toBeVisible();
-    await start.scrollIntoViewIfNeeded();
-    await expect(start).toBeInViewport();
-    expect(
-        await page.evaluate(
-            () => document.documentElement.scrollWidth <= innerWidth,
-        ),
-    ).toBe(true);
 });
 
-test("Settings keeps one content scroller and exposes repository loading without losing navigation", async ({
+test("project dashboard shares the inbox layouts with its own filters and draft", async ({
     page,
-    context,
+}) => {
+    await setup(page);
+    const timestamp = "2026-09-22T00:00:00Z";
+    const work = (
+        id: string,
+        title: string,
+        status: string,
+        projectId?: string,
+    ) => ({
+        version: "1",
+        projectId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        work: {
+            id,
+            title,
+            description: title,
+            status,
+            attempts: [],
+            history: [],
+            decisions: [],
+            results: [],
+            artifacts: [],
+        },
+    });
+    const items = [
+        work("11", "Check the release notes", "Ready", "1"),
+        work("12", "Review the landing page", "NeedsAttention", "1"),
+        work("21", "Check another project", "Completed", "2"),
+        work("30", "Check the inbox", "Ready"),
+    ];
+    await page.route("**/api/work", (route) => route.fulfill({ json: items }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/work?project=1");
+
+    const project = page.getByRole("region", { name: "project", exact: true });
+    const layout = page.getByRole("group", { name: "Work layout" });
+    const board = layout.getByRole("button", { name: "Board" });
+    const list = layout.getByRole("button", { name: "List" });
+    const search = project.getByRole("searchbox", {
+        name: "Filter project work",
+    });
+    const status = page.getByRole("combobox", { name: "Status", exact: true });
+    const draft = project.getByRole("textbox", { name: "Describe the work" });
+    await expect(board).toHaveAttribute("aria-pressed", "true");
+    await expect(project.locator(".board-lane-count")).toHaveText([
+        "1",
+        "0",
+        "1",
+        "0",
+    ]);
+    await expect(
+        project.getByText("2 work items", { exact: true }),
+    ).toBeVisible();
+    await expect(project.getByText("Check another project")).toHaveCount(0);
+    await expect(project.getByText("Check the inbox")).toHaveCount(0);
+    await page.screenshot({
+        path: test.info().outputPath("project-board.png"),
+    });
+
+    await draft.fill("Keep this project draft");
+    await project.getByRole("button", { name: /^Needs attention/ }).click();
+    await expect(status).toBeFocused();
+    await expect(status).toHaveValue("attention");
+    await expect(project.getByRole("listitem")).toHaveCount(1);
+    await status.selectOption("ready");
+    await search.fill("release");
+    await expect(
+        project.getByRole("button", { name: "Check the release notes" }),
+    ).toBeVisible();
+    await expect(draft).toHaveValue("Keep this project draft");
+
+    await page
+        .getByRole("link", { name: "another-project", exact: true })
+        .click();
+    await expect(board).toHaveAttribute("aria-pressed", "true");
+    await expect(
+        page.getByRole("searchbox", { name: "Filter project work" }),
+    ).toHaveValue("");
+    await expect(
+        page
+            .getByRole("region", { name: "another-project", exact: true })
+            .getByRole("button", { name: "Check another project" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Work inbox" }).click();
+    await expect(board).toHaveAttribute("aria-pressed", "true");
+    await expect(
+        page.getByRole("searchbox", { name: "Filter inbox" }),
+    ).toHaveValue("");
+
+    await page.getByRole("link", { name: "project", exact: true }).click();
+    await expect(list).toHaveAttribute("aria-pressed", "true");
+    await expect(status).toHaveValue("ready");
+    await expect(search).toHaveValue("release");
+    await expect(draft).toHaveValue("Keep this project draft");
+    const item = project.getByRole("button", {
+        name: "Check the release notes",
+    });
+    await item.click();
+    await page.getByRole("link", { name: "Back to project" }).click();
+    await expect(item).toBeFocused();
+
+    await page.setViewportSize({ width: 320, height: 844 });
+    await expect(list).toHaveAttribute("aria-pressed", "true");
+    for (const region of [page.locator(".workspace-header"), project]) {
+        expect(
+            await region.evaluate((el) => el.scrollWidth - el.clientWidth),
+        ).toBeLessThanOrEqual(0);
+    }
+    await page.screenshot({
+        path: test.info().outputPath("project-list-narrow.png"),
+    });
+});
+
+test("Add project keeps its controls visible and supports keyboard repository selection", async ({
+    page,
 }) => {
     await setup(page);
     let finish: () => void = () => {};
     const pending = new Promise<void>((resolve) => {
         finish = resolve;
     });
+    const selected = {
+        id: "40",
+        name: "owner/repository-with-a-long-name-29",
+        defaultBranch: "main",
+        enabled: true,
+    };
     await page.route(
         "**/api/github/available-repositories?*",
         async (route) => {
@@ -425,106 +526,90 @@ test("Settings keeps one content scroller and exposes repository loading without
                     id: String(i),
                     name: `owner/repository-with-a-long-name-${i}`,
                     defaultBranch: "main",
-                    canPush: true,
                 })),
             });
         },
     );
-    await page.locator('.sidebar [data-action="settings"]').click();
-    const dialog = page.getByRole("region", { name: "Settings" });
-    await dialog.locator("#connection-github").click();
-    await dialog.getByRole("button", { name: "Choose repositories" }).click();
-    await expect(
-        dialog.getByText("Loading repositories…", { exact: true }),
-    ).toBeVisible();
+    let acceptSave: () => void = () => {};
+    const saving = new Promise<void>((resolve) => {
+        acceptSave = resolve;
+    });
+    let savedName = "";
+    await page.route("**/api/projects", async (route) => {
+        savedName = route.request().postDataJSON().repository;
+        await saving;
+        await route.fulfill({ json: selected });
+    });
+    const open = page.getByRole("button", { name: "Add project", exact: true });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "Add project" });
+    const input = dialog.getByRole("textbox", { name: "GitHub repository" });
+    const submit = dialog.getByRole("button", { name: "Add project" });
+    const close = dialog.getByRole("button", { name: "Close", exact: true });
+    await expect(input).toBeFocused();
+    await expect(submit).toBeDisabled();
+    await expect(dialog.getByText("Loading repositories…")).toBeVisible();
     finish();
+    const list = dialog.getByRole("list", { name: "Repositories" });
     await expect(
-        dialog.locator(".github-repository-picker .github-repository-row"),
-    ).toHaveCount(30);
-    await expect(
-        dialog.getByRole("button", { name: "Choose repositories" }),
-    ).toBeFocused();
+        list
+            .getByRole("button", { name: /repository-with-a-long-name/ })
+            .first(),
+    ).toBeVisible();
     for (const viewport of [
         { width: 1280, height: 720 },
         { width: 390, height: 844 },
-        { width: 844, height: 390 },
+        { width: 844, height: 320 },
     ]) {
         await page.setViewportSize(viewport);
-        await dialog.evaluate((element) => {
-            element.scrollTop = 0;
-        });
-        await expect(
-            dialog.getByRole("button", { name: "Back to workspace" }),
-        ).toBeInViewport();
-        const content = dialog;
-        await content.evaluate((element) => {
-            element.scrollTop = element.scrollHeight;
-        });
-        await expect(
-            dialog
-                .locator(".github-repository-picker .github-repository-row")
-                .last(),
-        ).toBeInViewport();
+        await expect(close).toBeInViewport();
+        await expect(submit).toBeInViewport();
         expect(
             await dialog.evaluate(
-                (element) => element.clientHeight <= window.innerHeight,
-            ),
-        ).toBe(true);
-        expect(
-            await dialog.evaluate(
-                (element) => element.scrollWidth <= innerWidth,
+                (element) => element.scrollWidth <= element.clientWidth,
             ),
         ).toBe(true);
     }
     await page.setViewportSize({ width: 1280, height: 720 });
-    await context.route("**/headlamp/", (route) =>
-        route.fulfill({
-            contentType: "text/html",
-            body: "<h1>Cluster fixture</h1>",
-        }),
-    );
-    const opened = page.waitForEvent("popup");
-    await dialog
-        .getByRole("link", {
-            name: "Cluster (opens in a new tab)",
-            exact: true,
-        })
-        .click();
-    const popup = await opened;
-    await expect(popup).toHaveURL(/\/headlamp\/$/);
-    await popup.close();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(open).toBeFocused();
+
+    await open.press("Enter");
+    await input.fill("long-name-29");
+    const result = list.getByRole("button", { name: selected.name });
+    await expect(result).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await page.keyboard.press("Tab");
+    await expect(result).toBeFocused();
+    await result.press("Enter");
+    await expect(input).toHaveValue(selected.name);
+    await expect(input).toBeFocused();
+    await submit.click();
     await expect(
-        dialog.getByRole("button", { name: "Back to workspace" }),
-    ).toBeInViewport();
+        dialog.getByRole("button", { name: "Adding…" }),
+    ).toBeDisabled();
+    acceptSave();
+    await expect(dialog).toBeHidden();
+    expect(savedName).toBe(selected.name);
     await expect(
-        dialog.locator(".github-repository-picker .github-repository-row"),
-    ).toHaveCount(30);
-    await dialog.getByRole("button", { name: "Back to workspace" }).click();
-    await expect(dialog).not.toBeVisible();
+        page.getByRole("link", { name: "repository-with-a-long-name-29" }),
+    ).toBeVisible();
 });
 
-test("a waiting conversation can select an enabled repository with automatic defaults", async ({
+test("a waiting conversation can run in an enabled project", async ({
     page,
 }) => {
     const commands = await setup(page, { waiting: true });
-    await page.locator("#github-repository-options > summary").click();
-    await page.getByLabel("Repository", { exact: true }).fill("owner/project");
-    await expect(
-        page.getByLabel("Git commit email (optional)"),
-    ).not.toBeVisible();
-    await page
-        .getByRole("button", { name: "Use repository", exact: true })
-        .click();
+    await expect(page.getByLabel("Project", { exact: true })).toHaveValue("1");
+    await page.getByRole("button", { name: "Run in project" }).click();
     await expect
         .poll(() => commands)
-        .toContainEqual(
-            expect.objectContaining({
-                action: "PrepareRepository",
-                workId: "1",
-                expectedVersion: "1",
-                repository: {
-                    repository: "owner/project",
-                },
-            }),
-        );
+        .toContainEqual({
+            action: "RunInProject",
+            commandId: "900",
+            workId: "1",
+            expectedVersion: "1",
+            projectId: "1",
+        });
 });

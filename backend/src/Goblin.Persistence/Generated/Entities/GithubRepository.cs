@@ -23,6 +23,9 @@ public partial class GithubRepository
     [Column("default_branch")]
     public string DefaultBranch { get; set; } = null!;
 
+    [Column("project_base_branch")]
+    public string? ProjectBaseBranch { get; set; }
+
     [Column("enabled")]
     public bool Enabled { get; set; }
 
@@ -32,4 +35,7 @@ public partial class GithubRepository
 
     [InverseProperty("GitRepository")]
     public virtual ICollection<GitRepositorySetupMemory> GitRepositorySetupMemories { get; set; } = [];
+
+    [InverseProperty("GitRepository")]
+    public virtual ICollection<WorkItem> WorkItems { get; set; } = [];
 }

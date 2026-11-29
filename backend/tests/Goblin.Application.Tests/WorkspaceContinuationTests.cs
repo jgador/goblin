@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
+using Goblin.Contracts.Runtime;
 using Goblin.Core.Work;
 using Goblin.Execution;
 using Xunit;
@@ -12,6 +13,46 @@ namespace Goblin.Application.Tests;
 
 public sealed class WorkspaceContinuationTests
 {
+    [Fact]
+    public async Task RetainedRunDiagnosticsUseOnlySafeFieldsAndRejectLinkedFiles()
+    {
+        string? repository = Environment.CurrentDirectory;
+        while (repository is not null && !Directory.Exists(Path.Combine(repository, ".git")))
+            repository = Path.GetDirectoryName(repository);
+        Assert.NotNull(repository);
+        string root = Path.Combine(repository, ".artifacts", "workspace-diagnostics", Guid.NewGuid().ToString("N"));
+        string state = Path.Combine(root, ".goblin");
+        Directory.CreateDirectory(state);
+        try
+        {
+            string previous = SandboxWorker.ClaimPrefix(state, 1, 1);
+            var published = new WorkspaceRunJournal(previous, 1, 1);
+            await published.RecordAsync(WorkspaceRunEventKind.TurnClaimed);
+            await published.EnterAsync(WorkspaceRunStage.PublishBranch);
+            await published.RecordAsync(WorkspaceRunEventKind.BranchPublished);
+            await published.EnterAsync(WorkspaceRunStage.CreateDraftPullRequest);
+
+            var replacement = new WorkspaceRunJournal(SandboxWorker.ClaimPrefix(state, 2, 1), 1, 2);
+            await replacement.RecordAsync(WorkspaceRunEventKind.TurnClaimed);
+            await replacement.EnterAsync(WorkspaceRunStage.VerifyLocalCheckpoint);
+            await replacement.FinishAsync(ObservationKind.Result, null);
+            File.CreateSymbolicLink(SandboxWorker.ClaimPrefix(state, 3, 1) + ".diagnostics.json", previous + ".diagnostics.json");
+            WorkspaceRunDiagnostic first = Assert.Single(WorkspaceRunDiagnostics.Read(root, 1, 1));
+            Assert.Equal(WorkspaceRunStage.CreateDraftPullRequest, first.Phases[^1].Stage);
+            Assert.Equal(WorkspaceRunEventKind.BranchPublished, first.Events[^1].Kind);
+            Assert.Null(first.FinishedAt);
+            Assert.Null(first.Outcome);
+            WorkspaceRunDiagnostic next = Assert.Single(WorkspaceRunDiagnostics.Read(root, 2, 1));
+            Assert.Equal(2, next.Allocation);
+            Assert.Equal(ObservationKind.Result, next.Outcome);
+            Assert.Empty(WorkspaceRunDiagnostics.Read(root, 3, 1));
+            Assert.Throws<IOException>(() => WorkspaceFiles.Read(root, ".goblin/attempt-1-turn-1.diagnostics.json"));
+            Directory.Delete(state, true);
+            Assert.Empty(WorkspaceRunDiagnostics.Read(root, 1, 1));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Fact]
     public async Task FreshAttemptPreservesUnpublishedCommitsIndexDirtyAndIgnoredFiles()
     {
@@ -32,7 +73,7 @@ public sealed class WorkspaceContinuationTests
             await File.WriteAllTextAsync(Path.Combine(root, "tracked.txt"), "original\n");
             await File.WriteAllTextAsync(Path.Combine(root, ".gitignore"), "output.log\n");
             await Git("add", "."); await Git("commit", "--quiet", "-m", "baseline");
-            await Git("checkout", "-b", "goblin/1/1");
+            await Git("checkout", "-b", "goblin/work-1");
             await File.WriteAllTextAsync(Path.Combine(root, "local.txt"), "unpublished commit\n");
             await Git("add", "local.txt"); await Git("commit", "--quiet", "-m", "unpublished");
             string head = await Git("rev-parse", "HEAD");
@@ -50,11 +91,12 @@ public sealed class WorkspaceContinuationTests
                     Login = "owner",
                     GitRepositoryId = 1,
                     BaseBranch = "main",
-                    Branch = "goblin/1/2"
+                    Branch = "goblin/work-1",
+                    AttemptId = 2
                 });
             await SandboxWorker.PrepareCheckoutAsync(root, new Dictionary<string, string>
             { [Env.Path] = Environment.GetEnvironmentVariable(Env.Path)!, [Env.GitConfigGlobal] = "/dev/null" }, gitRepository);
-            Assert.Equal("goblin/1/2", await Git("branch", "--show-current"));
+            Assert.Equal("goblin/work-1", await Git("branch", "--show-current"));
             Assert.Equal(head, await Git("rev-parse", "HEAD"));
             Assert.Equal(status, await Git("status", "--porcelain"));
             Assert.Equal(staged, await Git("diff", "--cached")); Assert.Equal(dirty, await Git("diff"));

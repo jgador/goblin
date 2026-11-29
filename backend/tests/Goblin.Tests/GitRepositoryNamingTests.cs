@@ -44,7 +44,7 @@ public sealed class GitRepositoryNamingTests
     [Fact]
     public void WorkerSnapshotKeepsNestedGitRepositoryAuthorityAndSetupNames()
     {
-        var work = new WorkItem(1, "Prepare a change", DateTimeOffset.UnixEpoch);
+        var work = new WorkItem(1, "Prepare a change", DateTimeOffset.UnixEpoch, "Test work");
         work.Assign(2, DateTimeOffset.UnixEpoch);
         var change = new GitRepositoryChange("owner/repo", "Author", "author@example.test", new GitRepositoryGrant
         {
@@ -54,7 +54,8 @@ public sealed class GitRepositoryNamingTests
             Login = "owner",
             GitRepositoryId = 4,
             BaseBranch = "main",
-            Branch = "goblin/1/5"
+            Branch = "goblin/work-1",
+            AttemptId = 5
         });
         work.PrepareGitRepositoryAuthorization(5, new ExecutionTarget("codex", 6, gitRepository: change),
             true, false, DateTimeOffset.UnixEpoch);

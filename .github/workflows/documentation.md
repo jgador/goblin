@@ -65,6 +65,7 @@ safe-outputs:
     fallback-as-issue: false
     allowed-branches: ["gh-aw/documentation-*"]
     allowed-files:
+      - "docs/*.md"
       - "docs/**/*.md"
       - "README.md"
       - "backend/**/README.md"

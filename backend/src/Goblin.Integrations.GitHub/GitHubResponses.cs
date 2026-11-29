@@ -42,4 +42,19 @@ public sealed class GitHubPullRequestResponse
     [JsonPropertyName("html_url")]
     [JsonRequired]
     public string? HtmlUrl { get; init; }
+
+    [JsonPropertyName("state")]
+    public string? State { get; init; }
+
+    [JsonPropertyName("draft")]
+    public bool Draft { get; init; }
+
+    [JsonPropertyName("head")]
+    public GitHubPullRequestHead? Head { get; init; }
+}
+
+public sealed class GitHubPullRequestHead
+{
+    [JsonPropertyName("sha")]
+    public string? Sha { get; init; }
 }

@@ -169,8 +169,12 @@ enum DbCommand {
         local: bool,
         #[arg(long)]
         ssh: Option<String>,
+        /// Listen on this local port and save it in the profile.
         #[arg(long, value_parser = clap::value_parser!(u16).range(1024..))]
-        forward_port: Option<u16>,
+        port_forward: Option<u16>,
+        /// Stop the local listener occupying the port set by --port-forward.
+        #[arg(long, requires = "port_forward")]
+        force: bool,
         #[arg(long, value_enum, default_value = "app")]
         role: Access,
     },
@@ -582,7 +586,8 @@ fn database_action(command: DbCommand) -> Result<()> {
             profile,
             local,
             ssh,
-            forward_port,
+            port_forward,
+            force,
             role,
         } => {
             let source = if local {
@@ -590,7 +595,13 @@ fn database_action(command: DbCommand) -> Result<()> {
             } else {
                 ssh.map(|destination| Source::Ssh { destination })
             };
-            Store::user()?.connect(&profile, source, forward_port, role)?;
+            let store = Store::user()?;
+            if force {
+                let port = port_forward.context("--force requires --port-forward")?;
+                store.connect_forcing_port(&profile, source, port, role)?;
+            } else {
+                store.connect(&profile, source, port_forward, role)?;
+            }
             Ok(())
         }
         DbCommand::Refresh { profile, role } => {

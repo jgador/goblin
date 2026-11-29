@@ -16,7 +16,8 @@ public sealed partial class WorkItem
     private readonly List<WorkArtifact> _artifacts = [];
 
     public long Id { get; }
-    public string Objective { get; }
+    public string Description { get; }
+    public string? Title { get; private set; }
     public long? AgentId { get; private set; }
     public WorkStatus Status { get; private set; } = WorkStatus.Ready;
     public WorkAttention? Attention { get; private set; }
@@ -28,18 +29,32 @@ public sealed partial class WorkItem
     public IReadOnlyList<WorkArtifact> Artifacts { get; }
     public ExecutionAttempt? CurrentAttempt => _attempts.Count == 0 ? null : _attempts[^1];
 
-    public WorkItem(long id, string objective, DateTimeOffset now)
+    public WorkItem(long id, string description, DateTimeOffset now, string title)
+        : this(id, description, WorkTitle.Require(title), now)
+    {
+    }
+
+    private WorkItem(long id, string description, string? title, DateTimeOffset now)
     {
         RequireId(id);
         Id = id;
-        Objective = RequireText(objective);
+        Description = RequireText(description);
+        Title = title;
         Attempts = _attempts.AsReadOnly();
         History = _history.AsReadOnly();
         Decisions = _decisions.AsReadOnly();
         Results = _results.AsReadOnly();
         Messages = _messages.AsReadOnly();
         Artifacts = _artifacts.AsReadOnly();
-        Record(WorkEventKind.Created, now, text: Objective);
+        Record(WorkEventKind.Created, now, text: Description);
+    }
+
+    public void Rename(string? title, DateTimeOffset now)
+    {
+        string name = WorkTitle.Require(title);
+        if (name == Title) return;
+        Title = name;
+        Record(WorkEventKind.Renamed, now, text: name);
     }
 
     public void AddContext(long messageId, string text, DateTimeOffset now)
@@ -110,12 +125,15 @@ public sealed partial class WorkItem
         if (CurrentAttempt is not { Status: AttemptStatus.Queued } attempt || attempt.Id != attemptId ||
             Status != WorkStatus.Queued) return false;
         if (attempt.Target.GitRepository?.Grant is { } grant &&
-            (!grant.HasSupportedPolicy() || GitRepositoryAuthorization is not { Status: GitRepositoryAuthorizationStatus.Authorized } approval ||
+            (!grant.HasSupportedPolicy() || grant.AttemptId != attemptId || GitRepositoryAuthorization is not { Status: GitRepositoryAuthorizationStatus.Authorized } approval ||
              approval.Id != attempt.Id || approval.Target != attempt.Target)) return false;
         if (attempt.Target.GitRepository is { } gitRepository && !attempt.ReasoningOnly)
         {
             environment = Workspace?.EnvironmentReference ?? environment;
-            Workspace = new(gitRepository.GitRepository, environment, attempt.Id, attempt.WorkspaceNumber, attempt.TurnNumber);
+            Workspace = new(gitRepository.GitRepository, environment, attempt.Id, attempt.WorkspaceNumber, attempt.TurnNumber)
+            {
+                BaseCommitSha = Workspace?.BaseCommitSha
+            };
         }
         attempt.Status = AttemptStatus.Starting;
         attempt.OwnerId = ownerId;

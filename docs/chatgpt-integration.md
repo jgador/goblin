@@ -124,8 +124,19 @@ supported artifact metadata and references; it does not read arbitrary files or 
 credentials.
 
 All tools declare OAuth security and truthful MCP annotations. Read tools are read-only.
-ID reservation is a state change. Command tools that can start or cancel execution or
-authorize repository work declare their side effects. The command tools are idempotent
+`goblin_create_work` takes the original request or question as its `description`
+argument and sends it to the connected Codex account for title generation.
+Use `goblin_list_projects` to find the user's enabled project, and pass its ID as
+`projectId` when creating repository Work. Project runs keep changes local for review.
+Use `goblin_run_work_in_project` when an existing Work item needs a project selected
+by the owner.
+`goblin_rename_work` edits the saved title with the same 90-character limit and command
+version check as the web editor.
+`goblin_follow_up_work` saves a follow-up and queues it with the Work item's project.
+If it needs a repository, show the project's repository name and ask the user to choose
+the project. Publishing is available in Goblin's result review.
+ID reservation is a state change. Command tools that can start or cancel execution
+declare their side effects. The command tools are idempotent
 because identical calls with the same command ID return one receipt. Goblin adds no
 per-action plugin approval gate. According to
 [OpenAI's custom MCP server guide](https://developers.openai.com/api/docs/guides/custom-mcp-server#how-to-use),

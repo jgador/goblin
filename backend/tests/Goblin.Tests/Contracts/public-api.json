@@ -55,6 +55,7 @@
   "ConversationCommand": [
     "conversationId",
     "messageId",
+    "projectId",
     "text",
     "workId"
   ],
@@ -87,7 +88,8 @@
     "defaultBranch",
     "enabled",
     "id",
-    "name"
+    "name",
+    "projectBaseBranch"
   ],
   "ErrorView": [
     "code",
@@ -195,10 +197,19 @@
     "repository",
     "requestedBy"
   ],
+  "RepositoryEffect": [
+    "attemptId",
+    "checkpointId",
+    "commit",
+    "operation",
+    "state",
+    "url"
+  ],
   "RepositoryGrant": [
     "accountId",
     "allowPullRequest",
     "allowPush",
+    "authorizationSource",
     "baseBranch",
     "branch",
     "connectionId",
@@ -221,6 +232,23 @@
     "percent",
     "total",
     "used"
+  ],
+  "RunDiagnostic": [
+    "allocation",
+    "events",
+    "failure",
+    "finishedAt",
+    "outcome",
+    "phases",
+    "turn"
+  ],
+  "RunDiagnosticEvent": [
+    "kind",
+    "occurredAt"
+  ],
+  "RunPhase": [
+    "stage",
+    "startedAt"
   ],
   "RuntimeCapabilities": [
     "cancellation",
@@ -313,12 +341,15 @@
     "agentId",
     "attemptId",
     "authorizationId",
+    "checkpointId",
     "commandId",
     "decisionId",
     "delivery",
     "expectedVersion",
     "model",
     "modelSelectionProvided",
+    "openDraftPullRequest",
+    "projectId",
     "reasoningEffort",
     "repository",
     "text",
@@ -347,6 +378,11 @@
     "id",
     "text"
   ],
+  "WorkPatchView": [
+    "baseCommitSha",
+    "checkpoint",
+    "patch"
+  ],
   "WorkRepositoryRequest": [
     "repositories",
     "target"
@@ -364,16 +400,33 @@
     "attempts",
     "attention",
     "decisions",
+    "description",
+    "gitEffects",
     "history",
     "id",
     "messages",
-    "objective",
     "repositoryAuthorization",
+    "repositoryCandidates",
     "repositoryRequest",
     "results",
     "schemaVersion",
     "status",
+    "title",
     "workspace"
+  ],
+  "WorkView": [
+    "createdAt",
+    "projectId",
+    "updatedAt",
+    "version",
+    "work"
+  ],
+  "WorkWorkspace": [
+    "attemptId",
+    "environmentReference",
+    "repository",
+    "turnNumber",
+    "workspaceNumber"
   ],
   "WorkspaceCheckpoint": [
     "attemptId",
@@ -393,18 +446,5 @@
     "checkpoints",
     "sessions",
     "terminalAvailable"
-  ],
-  "WorkView": [
-    "createdAt",
-    "updatedAt",
-    "version",
-    "work"
-  ],
-  "WorkWorkspace": [
-    "attemptId",
-    "environmentReference",
-    "repository",
-    "turnNumber",
-    "workspaceNumber"
   ]
 }

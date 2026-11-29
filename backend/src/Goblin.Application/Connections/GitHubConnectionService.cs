@@ -34,11 +34,23 @@ public sealed class GitHubConnectionService : IDisposable
 
     public async Task<EnabledGitRepository[]> SetGitRepositoryAsync(string repository, bool enabled, CancellationToken token)
     {
+        await SelectRepositoryAsync(repository, enabled, token);
+        return await Store.GitRepositoriesAsync(token);
+    }
+
+    public async Task<EnabledGitRepository> AddProjectAsync(string repository, CancellationToken token)
+    {
+        GitRepositoryInfo selected = await SelectRepositoryAsync(repository, true, token);
+        return Array.Find(await Store.GitRepositoriesAsync(token), x => x.Id == selected.Id)!;
+    }
+
+    private async Task<GitRepositoryInfo> SelectRepositoryAsync(string repository, bool enabled, CancellationToken token)
+    {
         GitRepositoryAccount account = (await _connection.StatusAsync()).Account
             ?? throw new ApplicationFailure("github_connection_required");
         GitRepositoryInfo selected = await _connection.GitRepositoryAsync(repository, token);
         await Store.SetGitRepositoryAsync(selected, enabled, account.Generation, token);
-        return await Store.GitRepositoriesAsync();
+        return selected;
     }
 
     private GitHubStore Store => _store ?? throw new InvalidOperationException("Durable Work is disabled.");

@@ -17,8 +17,11 @@ public sealed class WorkSnapshot
     [JsonPropertyName("id")]
     public long Id { get; init; }
 
-    [JsonPropertyName("objective")]
-    public string Objective { get; init; } = null!;
+    [JsonPropertyName("description")]
+    public string Description { get; init; } = null!;
+
+    [JsonPropertyName("title")]
+    public string? Title { get; init; }
 
     [JsonPropertyName("agentId")]
     public long? AgentId { get; init; }
@@ -56,12 +59,23 @@ public sealed class WorkSnapshot
     [JsonPropertyName("repositoryAuthorization")]
     public GitRepositoryAuthorization? GitRepositoryAuthorization { get; init; }
 
-    public static WorkSnapshot From(Goblin.Core.Work.WorkSnapshot value) =>
+    [JsonPropertyName("gitEffects")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GitRepositoryEffect[]? GitEffects { get; init; }
+
+    [JsonPropertyName("repositoryCandidates")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? RepositoryCandidates { get; init; }
+
+    public static WorkSnapshot From(Goblin.Core.Work.WorkSnapshot value) => WithRepositoryDetails(value, null, null);
+
+    internal static WorkSnapshot WithRepositoryDetails(Goblin.Core.Work.WorkSnapshot value, GitRepositoryEffect[]? effects, string[]? candidates) =>
         new()
         {
             SchemaVersion = value.SchemaVersion,
             Id = value.Id,
-            Objective = value.Objective,
+            Description = value.Description,
+            Title = value.Title,
             AgentId = value.AgentId,
             Status = value.Status,
             Attention = value.Attention is null ? null : WorkAttention.From(value.Attention),
@@ -73,8 +87,45 @@ public sealed class WorkSnapshot
             Artifacts = Array.ConvertAll(value.Artifacts, WorkArtifact.From),
             Workspace = value.Workspace is null ? null : WorkWorkspace.From(value.Workspace),
             GitRepositoryRequest = value.GitRepositoryRequest is null ? null : WorkGitRepositoryRequest.From(value.GitRepositoryRequest),
-            GitRepositoryAuthorization = value.GitRepositoryAuthorization is null ? null : GitRepositoryAuthorization.From(value.GitRepositoryAuthorization)
+            GitRepositoryAuthorization = value.GitRepositoryAuthorization is null ? null : GitRepositoryAuthorization.From(value.GitRepositoryAuthorization),
+            GitEffects = effects,
+            RepositoryCandidates = candidates
         };
+}
+
+public sealed class GitRepositoryEffect
+{
+    [JsonConstructor]
+    public GitRepositoryEffect() { }
+
+    [JsonPropertyName("attemptId")]
+    public long AttemptId { get; init; }
+
+    [JsonPropertyName("operation")]
+    public string Operation { get; init; } = null!;
+
+    [JsonPropertyName("state")]
+    public Goblin.Contracts.GitRepositoryOperationState State { get; init; }
+
+    [JsonPropertyName("commit")]
+    public string? Commit { get; init; }
+
+    [JsonPropertyName("url")]
+    public string? Url { get; init; }
+
+    [JsonPropertyName("checkpointId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? CheckpointId { get; init; }
+
+    public static GitRepositoryEffect From(Goblin.Application.GitRepositories.GitRepositoryEffect value) => new()
+    {
+        AttemptId = value.AttemptId,
+        Operation = value.Operation,
+        State = value.State,
+        Commit = value.Commit,
+        Url = value.Url,
+        CheckpointId = value.CheckpointId
+    };
 }
 
 public sealed class AttemptSnapshot

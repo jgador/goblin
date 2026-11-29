@@ -59,7 +59,13 @@ async function settingsFixture(
             json = github;
         } else if (path === "/api/github/available-repositories")
             json = [gitHubRepository];
-        else if (path === "/api/github/repositories") {
+        else if (path === "/api/projects") {
+            expect(request.postDataJSON()).toEqual({
+                repository: gitHubRepository.name,
+            });
+            gitHubRepository.enabled = true;
+            json = gitHubRepository;
+        } else if (path === "/api/github/repositories") {
             if (request.method() === "POST")
                 gitHubRepository.enabled =
                     request.postDataJSON().enabled === "true";
@@ -87,17 +93,30 @@ test("Settings keeps the Work draft and uses both connection panels", async ({
     await page.goto("/work");
     await page.getByRole("button", { name: "New work", exact: true }).click();
     await page
-        .getByPlaceholder("Describe the intended outcome…")
+        .getByPlaceholder("Describe the work")
         .fill("Keep this draft while I connect GitHub");
-    await page.locator('.sidebar [data-action="settings"]').click();
+    await page.getByLabel("Workspace menu", { exact: true }).click();
+    await page
+        .locator("#workspace-menu")
+        .getByRole("button", { name: "Settings", exact: true })
+        .click();
     const dialog = page.getByRole("region", { name: "Settings" });
     await expect(dialog).toBeVisible();
     await expect(
         dialog.getByRole("heading", { name: "Connections" }),
     ).toBeVisible();
-    await dialog
-        .getByRole("link", { name: "Manage Codex", exact: true })
-        .click();
+    const codex = dialog.getByRole("link", {
+        name: "Manage Codex",
+        exact: true,
+    });
+    await codex.focus();
+    await page.keyboard.press("Control+k");
+    const search = page.getByRole("dialog", { name: "Global search" });
+    await expect(search.getByRole("combobox")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(search).toBeHidden();
+    await expect(codex).toBeFocused();
+    await codex.click();
     await expect(dialog.getByText("owner@example.test · plus")).toBeVisible();
     await dialog
         .getByRole("link", { name: "Connections", exact: true })
@@ -110,12 +129,16 @@ test("Settings keeps the Work draft and uses both connection panels", async ({
     await expect(
         dialog.getByRole("link", { name: "Open GitHub sign-in" }),
     ).toHaveAttribute("href", "https://github.com/login/device");
-    await dialog.getByRole("button", { name: "Back to workspace" }).click();
+    await page.getByRole("button", { name: "Back to New work" }).click();
     await expect(dialog).not.toBeVisible();
-    await expect(
-        page.getByPlaceholder("Describe the intended outcome…"),
-    ).toHaveValue("Keep this draft while I connect GitHub");
-    await page.locator('.sidebar [data-action="settings"]').click();
+    await expect(page.getByPlaceholder("Describe the work")).toHaveValue(
+        "Keep this draft while I connect GitHub",
+    );
+    await page.getByLabel("Workspace menu", { exact: true }).click();
+    await page
+        .locator("#workspace-menu")
+        .getByRole("button", { name: "Settings", exact: true })
+        .click();
     await dialog
         .getByRole("link", { name: "Connections", exact: true })
         .click();
@@ -125,24 +148,32 @@ test("Settings keeps the Work draft and uses both connection panels", async ({
     github.login = "owner";
     github.userCode = null;
     await expect(dialog.getByText("@owner · Connected")).toBeVisible();
-    await dialog.getByRole("button", { name: "Choose repositories" }).click();
-    await dialog.getByRole("button", { name: "Enable", exact: true }).click();
-    await expect(
-        dialog.getByRole("button", { name: "Disable owner/project" }),
-    ).toBeVisible();
     await page.screenshot({
         path: test.info().outputPath("settings-github.png"),
         fullPage: true,
     });
-    await dialog.getByRole("button", { name: "Back to workspace" }).click();
+    await page.getByRole("button", { name: "Back to New work" }).click();
     await expect(
-        page.locator('.sidebar [data-action="settings"]'),
+        page.getByLabel("Workspace menu", { exact: true }),
     ).toBeFocused();
+    await expect(page.getByPlaceholder("Describe the work")).toHaveValue(
+        "Keep this draft while I connect GitHub",
+    );
+    await page
+        .getByRole("button", { name: "Add project", exact: true })
+        .click();
+    const project = page.getByRole("dialog", { name: "Add project" });
+    await project.getByRole("button", { name: "owner/project" }).click();
+    await project.getByRole("button", { name: "Add project" }).click();
+    await expect(project).toBeHidden();
+    await expect(
+        page.getByRole("heading", { name: "project", exact: true }),
+    ).toBeVisible();
     expect(errors).toEqual([]);
 });
 
 for (const width of [1280, 390]) {
-    test(`Cluster and Logs open directly from Tools at ${width}px without leaving Settings`, async ({
+    test(`Cluster and Logs open directly from System at ${width}px without leaving Settings`, async ({
         page,
         context,
     }) => {
@@ -154,10 +185,12 @@ for (const width of [1280, 390]) {
                 body: "<title>Tool fixture</title><h1>Tool opened</h1>",
             }),
         );
-        await page.goto("/settings?section=connections&provider=codex");
-        await expect(page.getByText("owner@example.test · plus")).toBeVisible();
+        await page.goto("/settings?section=system");
+        await expect(
+            page.getByRole("heading", { name: "System", exact: true }),
+        ).toBeVisible();
         const tools = page.getByRole("navigation", {
-            name: "Tools",
+            name: "Operator tools",
             exact: true,
         });
         for (const [label, path] of [
@@ -179,11 +212,9 @@ for (const width of [1280, 390]) {
             const popup = await opened;
             await expect(popup).toHaveURL(new RegExp(`${path}$`));
             await popup.close();
-            await expect(page).toHaveURL(
-                /\/settings\?section=connections&provider=codex$/,
-            );
+            await expect(page).toHaveURL(/\/settings\?section=system$/);
             await expect(
-                page.getByText("owner@example.test · plus"),
+                page.getByRole("heading", { name: "System", exact: true }),
             ).toBeVisible();
         }
         await expect(
@@ -216,8 +247,11 @@ test("an unconfigured tool explains its availability while the other tool stays 
             body: "<title>Logs fixture</title>",
         }),
     );
-    await page.goto("/settings?section=connections");
-    const tools = page.getByRole("navigation", { name: "Tools", exact: true });
+    await page.goto("/settings?section=system");
+    const tools = page.getByRole("navigation", {
+        name: "Operator tools",
+        exact: true,
+    });
     const cluster = tools.locator('[data-settings-tool="cluster"]');
     await expect(cluster).toHaveAttribute("aria-disabled", "true");
     await expect(cluster).not.toHaveAttribute("href", /./);
@@ -233,6 +267,67 @@ test("an unconfigured tool explains its availability while the other tool stays 
     await popup.close();
 });
 
+test("GitHub closes the isolated sign-in tab after authorization in the foreground", async ({
+    page,
+    context,
+}) => {
+    const { github } = await settingsFixture(page);
+    await context.route("https://github.com/login/device", (route) =>
+        route.fulfill({
+            contentType: "text/html",
+            body: '<a href="/login/device/success">Authorize</a>',
+        }),
+    );
+    await context.route("https://github.com/login/device/success", (route) =>
+        route.fulfill({
+            contentType: "text/html",
+            body: "<h1>Device connected</h1>",
+        }),
+    );
+    const settingsUrl = "/settings?section=connections&provider=github";
+    await page.goto(settingsUrl);
+    await page.getByRole("button", { name: "Connect GitHub" }).click();
+    const openerFrame = page.locator('iframe[title="GitHub sign-in"]');
+    await expect(openerFrame).toBeAttached();
+    const opened = context.waitForEvent("page");
+    await page
+        .getByRole("link", { name: "Open GitHub sign-in" })
+        .press("Enter");
+    const tab = await opened;
+    await expect(tab).toHaveURL("https://github.com/login/device");
+    expect(await tab.evaluate(() => document.referrer)).toBe("");
+    await tab.getByRole("link", { name: "Authorize" }).click();
+    await expect(
+        tab.getByRole("heading", { name: "Device connected" }),
+    ).toBeVisible();
+    expect(
+        await tab.evaluate(() => {
+            const opener = window.opener;
+            if (!opener || opener === opener.top) return false;
+            try {
+                opener.top.location = location.href;
+                return false;
+            } catch (error) {
+                return (
+                    error instanceof DOMException &&
+                    error.name === "SecurityError"
+                );
+            }
+        }),
+    ).toBe(true);
+    await page.evaluate(() =>
+        Object.defineProperty(document, "hidden", { value: true }),
+    );
+
+    github.status = "Connected";
+    github.login = "owner";
+    github.userCode = null;
+    await expect.poll(() => tab.isClosed()).toBe(true);
+    await expect(openerFrame).toHaveCount(0);
+    await expect(page).toHaveURL(settingsUrl);
+    await expect(page.getByText("@owner · Connected")).toBeVisible();
+});
+
 test("GitHub sign-in survives refresh and can be cancelled on mobile", async ({
     page,
 }) => {
@@ -242,7 +337,11 @@ test("GitHub sign-in survives refresh and can be cancelled on mobile", async ({
     await page
         .getByRole("button", { name: "Show sidebar", exact: true })
         .click();
-    await page.locator('.sidebar [data-action="settings"]').click();
+    await page.getByLabel("Workspace menu", { exact: true }).click();
+    await page
+        .locator("#workspace-menu")
+        .getByRole("button", { name: "Settings", exact: true })
+        .click();
     const dialog = page.getByRole("region", { name: "Settings" });
     await dialog.locator("#connection-github").click();
     await dialog
@@ -273,9 +372,13 @@ test("settings sections have direct links and restore browser history without lo
 }) => {
     await settingsFixture(page);
     await page.goto("/?new=work");
-    const draft = page.getByPlaceholder("Describe the intended outcome…");
+    const draft = page.getByPlaceholder("Describe the work");
     await draft.fill("Keep this idea through settings navigation");
-    await page.locator('.sidebar [data-action="settings"]').click();
+    await page.getByLabel("Workspace menu", { exact: true }).click();
+    await page
+        .locator("#workspace-menu")
+        .getByRole("button", { name: "Settings", exact: true })
+        .click();
     await expect(page).toHaveURL(/\/settings\?section=connections$/);
     const settings = page.getByRole("region", {
         name: "Settings",
@@ -306,7 +409,7 @@ test("settings sections have direct links and restore browser history without lo
         page.getByRole("dialog", { name: "Settings", exact: true }),
     ).toHaveCount(0);
     await expect(
-        page.locator('.sidebar [data-action="settings"]'),
+        settings.getByRole("link", { name: "Connections", exact: true }),
     ).toHaveAttribute("aria-current", "page");
 });
 

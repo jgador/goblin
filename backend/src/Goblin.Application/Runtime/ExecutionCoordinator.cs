@@ -48,10 +48,11 @@ public sealed class ExecutionCoordinator
                 await _failures.RecordAsync(new(command.WorkId, command.AttemptId, FailureKind.HostUnavailable, turnNumber: command.TurnNumber), CancellationToken.None);
             throw;
         }
-        catch
+        catch (Exception failure)
         {
-            await _failures.RecordAsync(new(command.WorkId, command.AttemptId,
-                claimed is null ? FailureKind.DispatchFailed : FailureKind.HostUnavailable, turnNumber: command.TurnNumber), CancellationToken.None);
+            FailureKind kind = failure is WorkspaceCapacityException ? FailureKind.WorkspaceCapacityReached :
+                claimed is null ? FailureKind.DispatchFailed : FailureKind.HostUnavailable;
+            await _failures.RecordAsync(new(command.WorkId, command.AttemptId, kind, turnNumber: command.TurnNumber), CancellationToken.None);
             await DrainFailuresAsync(CancellationToken.None);
         }
     }
@@ -93,8 +94,14 @@ public sealed class ExecutionCoordinator
             ? await _store.GitRepositorySuggestionsAsync(work, token) : [];
         long decisionId = observation.Kind is ObservationKind.InputRequired or ObservationKind.Paused
             ? await _identities.NextEventAsync(token) : 0;
-        await _store.MutateAsync(work.Id, current => ExecutionObservationTransition.Apply(current, attempt,
-            observation, gitRepositories, decisionId, DateTimeOffset.UtcNow), token);
+        await _store.MutateAsync(work.Id, current =>
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            ExecutionObservationTransition.Apply(current, attempt, observation, gitRepositories, decisionId, now);
+            if (current.CurrentAttempt is { } currentAttempt && currentAttempt.Id == attempt.Id &&
+                currentAttempt.TurnNumber == attempt.TurnNumber)
+                current.RecordReconciliationCheck(attempt.Id, now);
+        }, token);
         if (observation.Kind is ObservationKind.Result or ObservationKind.InputRequired or ObservationKind.Failed or ObservationKind.Stopped ||
             observation.Kind == ObservationKind.Paused && observation.ReleaseWorkspace ||
             observation.Kind == ObservationKind.WorkspaceRequired && attempt.Target.GitRepository is null)
@@ -113,7 +120,10 @@ public sealed class ExecutionCoordinator
             {
                 if (current.CurrentAttempt is { } currentAttempt && currentAttempt.Id == attempt.Id &&
                     currentAttempt.OwnerId == attempt.OwnerId && currentAttempt.TurnNumber == attempt.TurnNumber)
+                {
                     current.ConfirmCleanup(attempt.Id, attempt.OwnerId!.Value, DateTimeOffset.UtcNow);
+                    current.RecordReconciliationCheck(attempt.Id, DateTimeOffset.UtcNow);
+                }
             }, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }

@@ -7,32 +7,108 @@ attempts, Git checkpoints, and PVCs.
 
 ## Using Work
 
-In the browser, **Create work** saves a goal and assigns the default agent; **Start**
-begins execution separately. An authorized Slack DM or mention creates and starts Work;
-see [Slack](slack-integration.md). An untracked browser conversation stores context
-without running an agent; **Track this work** creates Work from it.
+Connect GitHub in Settings, then use **Add project** in the sidebar. Search the
+repository suggestions or enter the full `owner/repository` name. Each project has the
+same **Board**, **List**, and status controls as Work inbox. **Filter project work**
+searches that project's items. The project remembers its layout, filter text, and List
+status as you move between pages.
+Describe the work and select the circular **Run** button to create and queue it.
+The project supplies the repository and base branch. Changes stay local during the run.
+Use **Project settings** to set the base branch for new Work.
 
-The current status panel offers the next permitted action. Answer questions, review
-results with **Approve** or **Request changes**, and recover failures with an explicit
-retry or reconciliation. Repository setup uses a saved authorization preview; see
-[repository authority](git-repository-intent.md). Reading or expanding content never
-submits a command. Execution details preserve agent, runtime, requested and reported
-model, branch, and environment provenance.
+**Work inbox** opens in **Board** view, grouping items into Ready, In progress,
+Needs attention, and Closed. All four lanes stay visible when empty. Closed includes
+completed and cancelled Work. Choose **List** to see items ordered by most recently
+updated. **Status** in List includes the Board groups and individual Completed and
+Cancelled filters. **Filter inbox** narrows either view. The **Needs attention**
+shortcut shows that group in List, with labels that describe the next action. The
+sidebar count shows all Work that needs attention. Returning to the inbox restores the
+last layout, filter text, and List status. **Search** or **Ctrl+K** (**⌘K** on Mac)
+opens a dialog for loaded Work and conversations from any workspace page. Use the
+arrow keys and **Enter** to open a result, or **Escape** to return to the current page.
+
+The clock in the upper-right toolbar sets the workspace auto-refresh interval to
+3, 5, 10, 15, 30, or 60 seconds. It defaults to 3 seconds. Choose **Off** to stop
+automatic updates, including when returning to the tab or reconnecting. Your choice
+is saved in browser local storage and reused on reload. Select **Refresh now** in
+the same menu to update the workspace immediately.
+
+In **New work**, **Create work** uses the connected Codex account to generate a title
+of up to 90 characters, then saves your request as the description and assigns the
+default agent. The description can be a change request or a question.
+A failed title request keeps the draft available to retry.
+The **Codex** button shows the current status and links to connection settings.
+When Codex is disconnected, **Connect Codex** below the composer opens its setup page.
+**Run** starts Codex from the Ready item. If Work needs a repository, select an
+existing project and choose **Run in project**. Add the repository as a project first
+if it is missing.
+In **New chat**, **Save message** saves a
+message in an untracked conversation. **Track this work** creates Work from it.
+**Track this work**, the ChatGPT plugin, and authorized Slack requests also use Codex
+to title new Work. An authorized Slack DM or mention starts Work after it is saved.
+See [Slack](slack-integration.md).
+
+Choose **Rename work** beside the title to edit it. **Enter** saves and **Escape**
+cancels. Renaming works with Codex disconnected. Open **Description** to read the
+original request. Goblin posts questions and proposed results in the Work conversation.
+Select **Approve & complete** to finish review or use **Send message** to run a
+follow-up with the previous run's model selection. The same composer resumes a run
+waiting for an answer and saves context for the next run in other open states.
+Messages on closed Work are saved as notes.
+**Saved outputs** links to results in the conversation. **Activity** shows run outcomes,
+Git effects, and changes in Git scope. Open a run for links to the prompt, result, and
+checkpoint.
+
+Approving or cancelling repository Work schedules deletion of its local workspace
+files. Open Work keeps its workspace for retries and revisions.
+
+The recovery panel shows the last failure and current Codex status, with access
+to the **Activity timeline**. Use **Check run outcome** while the outcome is uncertain.
+**Retry** becomes available after the failure and cleanup are confirmed. Repository
+setup uses a [saved authorization preview](git-repository-intent.md). Expanding a run is
+read-only. **Read workspace diagnostics** opens a temporary read-only inspection when
+the repository volume is retained and compute is released.
+Technical details show the Work lifecycle and preserve requested and reported model evidence.
+
+For repository-backed Work, the upper-right **Changes** summary identifies the run that
+saved the displayed checkpoint and whether the latest run saved one. Use the toolbar’s
+**Changes** button to hide or reopen the summary, including during result review. Select
+the summary row or **Review changes** in the **Review result** card to open the saved
+patch. The diff opens beside the conversation on wide screens or across the Work area
+on narrow screens. When the panes are side by side, drag their divider or focus it and
+use the arrow keys to resize Changes. Your browser remembers the width across Work
+items. Choose **Reset width** in the Changes header to restore the default.
+Close the full diff or press **Escape** while reviewing to return to the summary.
+If a newer result arrives, **Changes** marks the open diff as out of date. Close it
+before approving. Open **Review changes** to see the current saved diff.
+**All files** shows a continuous review, **By file** lets you select a path, and
+**Wrap lines** fits long lines within the diff.
+Expand a file or load more lines to read longer diffs. The
+[saved diff](workspace-lifecycle.md#files-and-git-checkpoints)
+is available while the execution pod is stopped and is cleared when the Work closes.
+For project Work, use **Open draft PR** or **Push branch** at the bottom of
+**Changes** while the current result diff is open. Check any unconfirmed publication
+outcome before completing Work. On narrow screens, close **Changes** to return to
+**Approve & complete** in the **Review result** card.
 
 If a command response is lost, **Resend command** sends the original command ID and
 payload; **Keep saved state** keeps the server view. Refresh never replays a command.
 Drafts survive navigation within the page; unsent conversation drafts do not survive a
 reload. Browser search covers loaded content, not a server index.
 
-Commands cannot edit a saved goal, and Work has no milestone model. Artifacts expose
-metadata and references rather than content retrieval; there is no execution-log view.
+PostgreSQL stores the title and description in the `public.work_item` columns.
+Goblin combines them with the lifecycle snapshot in `state` to display Work.
+Artifacts expose metadata and references. The Work UI has no execution-log view.
 
-**Settings → Connections** manages Codex, GitHub, Slack, and the private ChatGPT plugin.
+Open the workspace menu at the bottom of the sidebar to find **Settings**, **System**,
+and **Lock workspace**. With the sidebar collapsed, the menu opens from the left side
+of the header. **Settings → Connections** manages the Codex runtime, GitHub, Slack, and
+the private ChatGPT plugin. The Settings back button names the page it returns to.
 Knowledge indexing and Teams are unavailable. Workspace inspection is currently an
 [API](workspace-lifecycle.md#inspection), without a browser file or terminal view. The
 [browser journeys](../tests/e2e/) exercise navigation, draft preservation, command
 recovery, focus, and accessibility. Durable journeys need the
-[opt-in PostgreSQL test setup](database.md#application-configuration-and-verification);
+[opt-in PostgreSQL test setup](database.md#verify-against-a-local-database);
 report skips separately from fixture results.
 
 ## Product identities
@@ -45,8 +121,8 @@ Clients reserve IDs through the
 [identity endpoint](../backend/src/Goblin.Web/Http/Endpoints/WorkEndpoints.cs) before
 submitting commands and retain them after an unconfirmed response. Different identity
 kinds can have equal IDs; sequence gaps are expected. Attempts reserve their IDs in the
-command transaction. The saved Work snapshot is the source of truth; summary columns
-cannot replace it.
+command transaction. The persisted lifecycle snapshot is authoritative for Work
+transitions, and the title and description come from their columns.
 
 ## Attention belongs to Work
 
@@ -57,9 +133,9 @@ Successful runtime execution never completes Work.
 
 | Attention reason | Next step |
 | --- | --- |
-| `InputRequired` | `Answer` the current decision. A paused (`Waiting`) attempt queues its next runtime turn; otherwise Work returns to `Ready`. Repository choices and delivery changes still follow the authorization rules. |
-| `GitRepositoryRequired` (wire: `RepositoryRequired`) | `PrepareRepository`, then `AuthorizeRepository` or `DenyRepository` the saved preview. Enabled repositories start directly. |
-| `ResultReview` | `Approve` (Work becomes `Completed`) or `RequestChanges` (Work returns to `Ready`). |
+| `InputRequired` | `Answer` the current decision. A paused (`Waiting`) attempt queues its next runtime turn. Otherwise, Work returns to `Ready` or asks for a project. |
+| `GitRepositoryRequired` (wire: `RepositoryRequired`) | Choose an enabled project and submit `RunInProject`. |
+| `ResultReview` | `Approve` completes Work. `FollowUp` saves feedback and queues the next run. `PublishCheckpoint` publishes the reviewed project commit, and `ReconcilePublication` checks an unconfirmed outcome. |
 | `Failure` | `Retry` (new attempt) or `Cancel`. |
 | `UncertainExecution` | `Reconcile`, or `Cancel` and wait for confirmation. Retry is rejected until the stop is confirmed. |
 | `CleanupRequired` | `Reconcile` the failed cleanup. The outcome stays saved. |
@@ -125,7 +201,7 @@ dispatch, restart, uncertainty, and cleanup. Core tests do not replace them.
 [Repository intent](git-repository-intent.md) owns repository selection, authorization,
 and delivery. The lifecycle rules are:
 
-- Naming a repository in an objective, context, or answer never grants access by
+- Naming a repository in a description, context, or answer never grants access by
   itself; execution requires standing enablement or approval of a saved preview.
 - An enabled repository starts with a fresh grant. A disabled repository needs a
   saved preview and explicit approval; the attempt, receipt, enablement, and

@@ -57,6 +57,18 @@ public sealed class WorkCommand
     [JsonPropertyName("authorizationId")]
     public long? AuthorizationId { get; init; }
 
+    [JsonPropertyName("projectId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ProjectId { get; init; }
+
+    [JsonPropertyName("checkpointId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? CheckpointId { get; init; }
+
+    [JsonPropertyName("openDraftPullRequest")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OpenDraftPullRequest { get; init; }
+
     public Goblin.Application.Work.WorkCommand ToApplication() =>
         new(CommandId, WorkId, Action)
         {
@@ -70,7 +82,10 @@ public sealed class WorkCommand
             ReasoningEffort = ReasoningEffort,
             ModelSelectionProvided = ModelSelectionProvided,
             Delivery = Delivery?.ToCore(),
-            AuthorizationId = AuthorizationId
+            AuthorizationId = AuthorizationId,
+            ProjectId = ProjectId,
+            CheckpointId = CheckpointId,
+            OpenDraftPullRequest = OpenDraftPullRequest
         };
 }
 
@@ -97,8 +112,15 @@ public sealed class WorkView
     [JsonPropertyName("work")]
     public WorkSnapshot Work { get; init; }
 
-    public static WorkView From(Goblin.Application.Work.WorkView value) =>
-        new(value.Version, value.CreatedAt, value.UpdatedAt, WorkSnapshot.From(value.Work));
+    [JsonPropertyName("projectId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ProjectId { get; init; }
+
+    public static WorkView From(Goblin.Application.Work.WorkView value) => WithRepositoryDetails(value, null, null);
+
+    internal static WorkView WithRepositoryDetails(Goblin.Application.Work.WorkView value, GitRepositoryEffect[]? effects, string[]? candidates) =>
+        new(value.Version, value.CreatedAt, value.UpdatedAt, WorkSnapshot.WithRepositoryDetails(value.Work, effects, candidates))
+        { ProjectId = value.ProjectId };
 }
 
 public sealed class AgentView

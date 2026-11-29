@@ -4,6 +4,97 @@ using Goblin.Core.Work;
 
 namespace Goblin.Web.Http.Contracts;
 
+public sealed class RunDiagnostic
+{
+    [JsonConstructor]
+    public RunDiagnostic() { }
+
+    [JsonPropertyName("turn")]
+    public int Turn { get; init; }
+
+    [JsonPropertyName("allocation")]
+    public int Allocation { get; init; }
+
+    [JsonPropertyName("finishedAt")]
+    public DateTimeOffset? FinishedAt { get; init; }
+
+    [JsonPropertyName("outcome")]
+    public Goblin.Contracts.Runtime.ObservationKind? Outcome { get; init; }
+
+    [JsonPropertyName("failure")]
+    public FailureKind? Failure { get; init; }
+
+    [JsonPropertyName("phases")]
+    public RunPhase[] Phases { get; init; } = [];
+
+    [JsonPropertyName("events")]
+    public RunDiagnosticEvent[] Events { get; init; } = [];
+
+    public static RunDiagnostic From(Goblin.Execution.WorkspaceRunDiagnostic value) => new()
+    {
+        Turn = value.Turn,
+        Allocation = value.Allocation,
+        FinishedAt = value.FinishedAt,
+        Outcome = value.Outcome,
+        Failure = value.Failure,
+        Phases = Array.ConvertAll(value.Phases, RunPhase.From),
+        Events = Array.ConvertAll(value.Events, RunDiagnosticEvent.From)
+    };
+}
+
+public sealed class RunDiagnosticEvent
+{
+    [JsonConstructor]
+    public RunDiagnosticEvent() { }
+
+    [JsonPropertyName("kind")]
+    public Goblin.Execution.WorkspaceRunEventKind Kind { get; init; }
+
+    [JsonPropertyName("occurredAt")]
+    public DateTimeOffset OccurredAt { get; init; }
+
+    public static RunDiagnosticEvent From(Goblin.Execution.WorkspaceRunEvent value) =>
+        new() { Kind = value.Kind, OccurredAt = value.OccurredAt };
+}
+
+public sealed class RunPhase
+{
+    [JsonConstructor]
+    public RunPhase() { }
+
+    [JsonPropertyName("stage")]
+    public Goblin.Execution.WorkspaceRunStage Stage { get; init; }
+
+    [JsonPropertyName("startedAt")]
+    public DateTimeOffset StartedAt { get; init; }
+
+    public static RunPhase From(Goblin.Execution.WorkspaceRunPhase value) => new()
+    {
+        Stage = value.Stage,
+        StartedAt = value.StartedAt
+    };
+}
+
+public sealed class WorkPatchView
+{
+    [JsonConstructor]
+    public WorkPatchView(WorkspaceCheckpoint checkpoint, string baseCommitSha, string patch)
+    {
+        Checkpoint = checkpoint;
+        BaseCommitSha = baseCommitSha;
+        Patch = patch;
+    }
+
+    [JsonPropertyName("checkpoint")]
+    public WorkspaceCheckpoint Checkpoint { get; }
+
+    [JsonPropertyName("baseCommitSha")]
+    public string BaseCommitSha { get; }
+
+    [JsonPropertyName("patch")]
+    public string Patch { get; }
+}
+
 public sealed class WorkspaceView
 {
     [JsonConstructor]

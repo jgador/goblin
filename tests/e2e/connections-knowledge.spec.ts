@@ -9,6 +9,7 @@ async function workspace(page: Page) {
     await page.clock.pauseAt(now);
     const state = {
         authenticated: true,
+        runtimeAvailability: "Available",
         github: {
             configured: true,
             status: "Connected",
@@ -101,7 +102,7 @@ async function workspace(page: Page) {
                     id: "1",
                     runtime: "codex",
                     name: "Codex",
-                    availability: "Available",
+                    availability: state.runtimeAvailability,
                 },
             ],
             "/api/status": { account: null, login: null, runtimeReady: false },
@@ -119,9 +120,19 @@ test("Connections groups every tool under one Settings section without changing 
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("/settings?section=connections");
     await expect(page).toHaveTitle("Settings · Goblin");
-    await expect(
-        page.getByRole("list", { name: "Workspace connections" }),
-    ).toHaveAttribute("aria-busy", "false");
+    const runtime = page.getByRole("list", {
+        name: "Agent runtime",
+        exact: true,
+    });
+    const integrations = page.getByRole("list", {
+        name: "Integrations",
+        exact: true,
+    });
+    await expect(runtime).toHaveAttribute("aria-busy", "false");
+    await expect(integrations).toHaveAttribute("aria-busy", "false");
+    await expect(runtime.getByRole("listitem")).toHaveCount(1);
+    await expect(runtime.getByRole("heading", { name: "Codex" })).toBeVisible();
+    await expect(integrations.getByRole("listitem")).toHaveCount(4);
     await expect(
         page.locator('.settings-nav [data-provider="connections"]'),
     ).toHaveAttribute("aria-current", "page");
@@ -179,7 +190,7 @@ test("GitHub permissions and disconnect remain explicit and return to Connection
         .getByRole("link", { name: "Manage GitHub", exact: true })
         .click();
     await expect(
-        page.getByRole("heading", { name: "Enabled repositories" }),
+        page.getByRole("heading", { name: "Project access" }),
     ).toBeVisible();
     await expect(
         page.getByText("example-owner/project", { exact: true }),
@@ -238,7 +249,7 @@ test("failed reads clear connected state, isolate provider errors, and can recov
         page.locator('[data-connection="github"] .connection-status'),
     ).toHaveText("Connected");
     state.githubFailure = true;
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.clock.runFor(3000);
     await expect(
         page.locator('[data-connection="github"] .connection-status'),
     ).toHaveText("Status unavailable");
@@ -258,6 +269,7 @@ test("pending setup is distinct from connected and initial reads show loading", 
 }) => {
     const state = await workspace(page);
     state.github.status = "Connecting";
+    state.runtimeAvailability = "Verifying";
     state.slack.setup.status = "AwaitingAuthorization";
     let release = () => {};
     state.slackWait = new Promise<void>((resolve) => {
@@ -268,6 +280,9 @@ test("pending setup is distinct from connected and initial reads show loading", 
         "Checking…",
     );
     release();
+    await expect(
+        page.locator('[data-connection="codex"] .connection-status'),
+    ).toHaveText("Verifying sign-in");
     await expect(
         page.locator('[data-connection="github"] .connection-status'),
     ).toHaveText("Awaiting sign-in");
@@ -283,7 +298,11 @@ test("connection management stays accessible when Work storage is unavailable", 
     const state = await workspace(page);
     state.workFailure = true;
     state.slack.available = false;
-    await page.goto("/settings?section=connections");
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto("/work");
+    await expect(page.getByText(/Work could not be loaded/)).toBeVisible();
+    await page.getByLabel("Workspace menu", { exact: true }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
     await expect(
         page.getByRole("heading", { name: "Connections", exact: true }),
     ).toBeVisible();
@@ -296,9 +315,14 @@ test("connection management stays accessible when Work storage is unavailable", 
     await page
         .getByRole("link", { name: "Back to connections", exact: true })
         .click();
+    await page
+        .getByRole("button", { name: "Show sidebar", exact: true })
+        .click();
     await page.getByRole("link", { name: "Knowledge", exact: true }).click();
     await expect(
-        page.getByRole("heading", { name: "No indexed sources" }),
+        page.getByRole("heading", {
+            name: "Knowledge indexing is unavailable in this deployment",
+        }),
     ).toBeVisible();
     expect(state.commands).toEqual([]);
 });
@@ -327,7 +351,9 @@ test("locking clears late connection reads and both pages retain the access gate
         page.getByRole("heading", { name: "Open your workspace" }),
     ).toBeVisible();
     await expect(
-        page.getByRole("heading", { name: "No indexed sources" }),
+        page.getByRole("heading", {
+            name: "Knowledge indexing is unavailable in this deployment",
+        }),
     ).toHaveCount(0);
 });
 
@@ -349,9 +375,8 @@ test("Connections and Knowledge fit desktop and mobile with keyboard navigation"
         path: ".artifacts/settings-coherence/knowledge-desktop.png",
     });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page
-        .getByRole("link", { name: "Manage connections", exact: true })
-        .click();
+    await page.getByLabel("Workspace menu", { exact: true }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
     await expect(
         page.getByRole("combobox", { name: "Settings section", exact: true }),
     ).toHaveValue("connections");
@@ -387,7 +412,7 @@ test("Connections and Knowledge fit desktop and mobile with keyboard navigation"
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await page
-        .getByRole("button", { name: "Back to workspace", exact: true })
+        .getByRole("button", { name: "Back to Knowledge", exact: true })
         .click();
     await page.screenshot({
         path: ".artifacts/settings-coherence/knowledge-mobile.png",
@@ -399,22 +424,23 @@ test("Knowledge stays honest, preserves Work drafts, and supports browser histor
     const state = await workspace(page);
     await page.goto("/?new=work");
     await page
-        .getByRole("textbox", { name: "Describe the intended outcome…" })
+        .getByRole("textbox", { name: "Describe the work" })
         .fill("Keep my draft while browsing tools");
     await page.getByRole("link", { name: "Knowledge", exact: true }).click();
     await expect(page).toHaveURL(/\/knowledge$/);
     await expect(
         page.getByRole("searchbox", { name: "Search indexed knowledge" }),
-    ).toBeDisabled();
+    ).toHaveCount(0);
     await expect(
-        page.getByRole("heading", { name: "No indexed sources" }),
+        page.getByRole("heading", {
+            name: "Knowledge indexing is unavailable in this deployment",
+        }),
     ).toBeVisible();
     await expect(
-        page.getByText("Indexing unavailable", { exact: true }),
-    ).toBeVisible();
-    await page
-        .getByRole("link", { name: "Manage connections", exact: true })
-        .click();
+        page.getByRole("link", { name: "Manage connections", exact: true }),
+    ).toHaveCount(0);
+    await page.getByLabel("Workspace menu", { exact: true }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
     await expect(page).toHaveURL(/\/settings\?section=connections$/);
     await page.goBack();
     await expect(
@@ -422,7 +448,7 @@ test("Knowledge stays honest, preserves Work drafts, and supports browser histor
     ).toBeVisible();
     await page.goBack();
     await expect(
-        page.getByRole("textbox", { name: "Describe the intended outcome…" }),
+        page.getByRole("textbox", { name: "Describe the work" }),
     ).toHaveValue("Keep my draft while browsing tools");
     await page.goForward();
     await expect(page).toHaveURL(/\/knowledge$/);
@@ -435,3 +461,82 @@ test("Knowledge stays honest, preserves Work drafts, and supports browser histor
     ).toEqual([]);
     expect(state.commands).toEqual([]);
 });
+
+for (const width of [1440, 390]) {
+    test(`global search opens and cancels on Knowledge at ${width}px`, async ({
+        page,
+    }) => {
+        await workspace(page);
+        await page.setViewportSize({ width, height: 844 });
+        await page.route("**/api/work", (route) =>
+            route.fulfill({
+                json: [
+                    {
+                        version: "1",
+                        createdAt: "2026-09-21T00:00:00Z",
+                        updatedAt: "2026-09-21T00:00:00Z",
+                        work: {
+                            id: "10",
+                            title: "Release checklist",
+                            description: "Release checklist",
+                            status: "Ready",
+                            attempts: [],
+                            history: [],
+                            decisions: [],
+                            results: [],
+                            artifacts: [],
+                        },
+                    },
+                ],
+            }),
+        );
+        await page.route("**/api/conversations", (route) =>
+            route.fulfill({
+                json: [{ id: "11", title: "Release ideas", messages: [] }],
+            }),
+        );
+        await page.goto("/knowledge");
+        const opener = page.getByRole("button", {
+            name: "Search",
+            exact: true,
+        });
+        await opener.click();
+        const dialog = page.getByRole("dialog", { name: "Global search" });
+        const query = dialog.getByRole("combobox", {
+            name: "Search work and conversations",
+        });
+        await expect(query).toBeFocused();
+        await query.fill("release");
+        await expect(
+            dialog.getByRole("group", { name: "Work", exact: true }),
+        ).toContainText("Release checklist");
+        await expect(
+            dialog.getByRole("group", { name: "Conversations", exact: true }),
+        ).toContainText("Release ideas");
+        await expect(page).toHaveURL(/\/knowledge$/);
+        expect(
+            await dialog.evaluate(
+                (panel) => panel.getBoundingClientRect().right <= innerWidth,
+            ),
+        ).toBe(true);
+        await query.press("Escape");
+        await expect(dialog).toBeHidden();
+        await expect(opener).toBeFocused();
+        await expect(page).toHaveURL(/\/knowledge$/);
+
+        await page
+            .getByRole("heading", { name: "Knowledge", exact: true })
+            .focus();
+        await page.keyboard.press("Control+k");
+        await query.fill("release");
+        await query.press("ArrowDown");
+        await query.press("ArrowDown");
+        await expect(dialog.getByRole("option", { selected: true })).toHaveText(
+            /Release ideas/,
+        );
+        await query.press("Enter");
+        await expect(
+            page.getByRole("heading", { name: "Release ideas" }),
+        ).toBeFocused();
+    });
+}

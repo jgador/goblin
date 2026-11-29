@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Goblin.Application.Work;
@@ -13,6 +14,13 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Wolverine.EntityFrameworkCore;
 
 namespace Goblin.Application.GitRepositories;
+
+public sealed record GitRepositoryEffect(long WorkId, long AttemptId, string Operation, GitRepositoryOperationState State,
+    string? Commit, string? Url)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? CheckpointId { get; init; }
+}
 
 internal sealed class GitRepositoryOperationSnapshot
 {
@@ -39,6 +47,25 @@ public sealed class GitRepositoryOperationStore
         _outboxes = outboxes;
     }
 
+    public async Task<GitRepositoryEffect[]> EffectsAsync(long[] workIds, CancellationToken token)
+    {
+        if (workIds.Length == 0) return [];
+        await using GoblinDbContext db = await _factory.CreateDbContextAsync(token);
+        var rows = await db.GitRepositoryOperations.AsNoTracking()
+            .Where(x => workIds.Contains(x.Attempt.WorkId) &&
+                (x.Kind == GitRepositoryOperationKind.Publish.WireValue() || x.Kind == GitRepositoryOperationKind.PullRequest.WireValue()))
+            .OrderBy(x => x.Id)
+            .Select(x => new { x.Attempt.WorkId, x.AttemptId, x.Kind, x.State, x.CommitSha, x.ResultUrl, x.CheckpointId }).ToArrayAsync(token);
+        return [.. rows.Select(x =>
+        {
+            GitRepositoryOperationState state = ContractValue.Parse<GitRepositoryOperationState>(x.State);
+            string? url = state == GitRepositoryOperationState.Succeeded &&
+                Uri.TryCreate(x.ResultUrl, UriKind.Absolute, out Uri? parsed) && parsed.Scheme == "https" &&
+                parsed.Host == "github.com" && parsed.UserInfo.Length == 0 ? parsed.GetLeftPart(UriPartial.Path) : null;
+            return new GitRepositoryEffect(x.WorkId, x.AttemptId, x.Kind, state, x.CommitSha, url) { CheckpointId = x.CheckpointId };
+        })];
+    }
+
     internal async Task<long> ReserveIdAsync(CancellationToken token)
     {
         await using GoblinDbContext db = await _factory.CreateDbContextAsync(token);
@@ -52,13 +79,13 @@ public sealed class GitRepositoryOperationStore
         GitRepositoryOperation? previous = await db.GitRepositoryOperations.SingleOrDefaultAsync(x => x.Id == upload.Id, token);
         if (previous is not null)
         {
-            if (previous.AttemptId != upload.AttemptId || previous.Fingerprint != upload.Fingerprint)
+            if (previous.CheckpointId is not null || previous.AttemptId != upload.AttemptId || previous.Fingerprint != upload.Fingerprint)
                 throw new ApplicationFailure("command_id_reused");
             return View(previous);
         }
         Persistence.Entities.ExecutionAttempt attempt = await db.ExecutionAttempts.SingleAsync(x => x.Id == upload.AttemptId, token);
         if (!GitRepositoryAttemptPolicy.AllowsOperations(attempt.Status) ||
-            await db.GitRepositoryOperations.AnyAsync(x => x.AttemptId == upload.AttemptId &&
+            await db.GitRepositoryOperations.AnyAsync(x => x.AttemptId == upload.AttemptId && x.CheckpointId == null &&
                 (x.State == nameof(GitRepositoryOperationState.Queued) || x.State == nameof(GitRepositoryOperationState.Running) ||
                     x.State == nameof(GitRepositoryOperationState.Uncertain) || x.State == nameof(GitRepositoryOperationState.Failed)), token))
             throw new ApplicationFailure("repository_operation_unavailable");
@@ -85,7 +112,7 @@ public sealed class GitRepositoryOperationStore
     {
         await using GoblinDbContext db = await _factory.CreateDbContextAsync(token);
         GitRepositoryOperation row = await db.GitRepositoryOperations.AsNoTracking()
-            .SingleOrDefaultAsync(x => x.Id == id && x.AttemptId == attemptId, token)
+            .SingleOrDefaultAsync(x => x.Id == id && x.AttemptId == attemptId && x.CheckpointId == null, token)
             ?? throw new ApplicationFailure("repository_operation_unavailable");
         return View(row);
     }
@@ -147,7 +174,8 @@ public sealed class GitRepositoryOperationStore
     {
         await using GoblinDbContext db = await _factory.CreateDbContextAsync(token);
         GitRepositoryOperation[] rows = await db.GitRepositoryOperations.AsNoTracking()
-            .Where(x => x.AttemptId == attemptId && x.State != nameof(GitRepositoryOperationState.Succeeded)).ToArrayAsync(token);
+            .Where(x => x.AttemptId == attemptId && x.CheckpointId == null &&
+                x.State != nameof(GitRepositoryOperationState.Succeeded)).ToArrayAsync(token);
         return [.. rows.Select(Snapshot)];
     }
 
@@ -179,23 +207,32 @@ public sealed class GitRepositoryOperationStore
     internal async Task FailQueuedAsync(long attemptId, CancellationToken token)
     {
         await using GoblinDbContext db = await _factory.CreateDbContextAsync(token);
-        await db.GitRepositoryOperations.Where(x => x.AttemptId == attemptId && x.State == nameof(GitRepositoryOperationState.Queued))
+        await db.GitRepositoryOperations.Where(x => x.AttemptId == attemptId && x.CheckpointId == null &&
+                x.State == nameof(GitRepositoryOperationState.Queued))
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.State, nameof(GitRepositoryOperationState.Failed)), token);
     }
 
     internal async Task<bool> HasUnresolvedExecutionAsync(long attemptId, CancellationToken token)
     {
         await using GoblinDbContext db = await _factory.CreateDbContextAsync(token);
-        return await db.GitRepositoryOperations.AnyAsync(x => x.AttemptId == attemptId &&
+        return await db.GitRepositoryOperations.AnyAsync(x => x.AttemptId == attemptId && x.CheckpointId == null &&
             (x.State == nameof(GitRepositoryOperationState.Running) || x.State == nameof(GitRepositoryOperationState.Uncertain)), token);
     }
 
     internal async Task<bool> HasCheckpointAsync(long attemptId, string commit, CancellationToken token)
     {
         await using GoblinDbContext db = await _factory.CreateDbContextAsync(token);
-        return await db.GitRepositoryOperations.AnyAsync(x => x.AttemptId == attemptId &&
+        return await db.GitRepositoryOperations.AnyAsync(x => x.AttemptId == attemptId && x.CheckpointId == null &&
             (x.Kind == GitRepositoryOperationKind.Publish.WireValue() || x.Kind == GitRepositoryOperationKind.Checkpoint.WireValue()) &&
             x.State == nameof(GitRepositoryOperationState.Succeeded) && x.CommitSha == commit, token);
+    }
+
+    internal async Task<string?> LastPublishedAsync(long[] attemptIds, CancellationToken token)
+    {
+        await using GoblinDbContext db = await _factory.CreateDbContextAsync(token);
+        return await db.GitRepositoryOperations.Where(x => attemptIds.Contains(x.AttemptId) &&
+                x.Kind == GitRepositoryOperationKind.Publish.WireValue() && x.State == nameof(GitRepositoryOperationState.Succeeded))
+            .OrderByDescending(x => x.Id).Select(x => x.CommitSha).FirstOrDefaultAsync(token);
     }
 
     private static GitRepositoryOperationView View(GitRepositoryOperation row) =>

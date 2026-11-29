@@ -5,7 +5,9 @@ import type {
     FailureKind,
     WorkEventKind,
     GitRepositoryAuthorizationStatus,
+    GitAuthorizationSource,
     WorkAction,
+    GitRepositoryOperationState,
 } from "../api/values.js";
 // Goblin-owned Work HTTP views. IDs remain decimal strings.
 // Property names follow the existing JSON contract, just as C# uses JsonPropertyName.
@@ -15,6 +17,7 @@ export type GitRepositoryGrant = {
     baseBranch: string;
     allowPush: boolean;
     allowPullRequest: boolean;
+    authorizationSource?: GitAuthorizationSource;
 };
 export type GitRepositoryChange = {
     repository: string;
@@ -44,6 +47,7 @@ export type Attempt = {
     status: AttemptStatus;
     agentId?: string;
     queuedAt?: string;
+    claimedAt?: string;
     startedAt?: string;
     finishedAt?: string;
     target: ExecutionTarget;
@@ -51,6 +55,7 @@ export type Attempt = {
     failure?: FailureKind;
     environmentReference?: string;
     cleanupPending?: boolean;
+    cleanupFailed?: boolean;
     turnNumber?: number;
     workspaceNumber?: number;
     checkpointId?: string;
@@ -66,12 +71,23 @@ export type Attempt = {
 };
 export type Work = {
     id: string;
-    objective: string;
+    title?: string | null;
+    description: string;
     status: WorkStatus;
     agentId?: string;
     attention?: { reason: AttentionReason; failure?: FailureKind };
+    workspace?: { repository: string };
     repositoryRequest?: WorkGitRepositoryRequest;
     repositoryAuthorization?: GitRepositoryAuthorization;
+    repositoryCandidates?: string[];
+    gitEffects?: {
+        attemptId: string;
+        operation: "publish" | "pull-request";
+        state: GitRepositoryOperationState;
+        commit?: string;
+        url?: string;
+        checkpointId?: string;
+    }[];
     attempts: Attempt[];
     history: {
         sequence: string;
@@ -104,11 +120,21 @@ export type Work = {
         createdAt?: string;
     }[];
 };
+export type WorkspaceCheckpoint = {
+    id: string;
+    attemptId: string;
+    turnNumber: number;
+    repository: string;
+    branch: string;
+    commitSha: string;
+    createdAt: string;
+};
 export type View = {
     version: string;
     createdAt: string;
     updatedAt: string;
     work: Work;
+    projectId?: string | null;
 };
 export type Conversation = {
     id: string;
@@ -134,36 +160,34 @@ export type ModelSelectionPayload = {
     model?: string | null;
     reasoningEffort?: string | null;
 };
-export type RepositorySetupPayload = {
-    repository: Pick<
-        GitRepositoryChange,
-        "repository" | "gitAuthorName" | "gitAuthorEmail"
-    >;
-    delivery?: {
-        baseBranch: string | null;
-        push: boolean;
-        openPullRequest: boolean;
-    };
-};
 export type SelectedWorkAction =
-    | ({ action: typeof WorkAction.Execute } & Partial<RepositorySetupPayload> &
-          ModelSelectionPayload)
     | ({
-          action: typeof WorkAction.PrepareGitRepository;
-      } & RepositorySetupPayload)
-    | ({ action: typeof WorkAction.Retry } & ModelSelectionPayload)
+          action: typeof WorkAction.Execute | typeof WorkAction.Retry;
+      } & ModelSelectionPayload)
+    | ({
+          action: typeof WorkAction.FollowUp;
+          text: string;
+          attemptId: string;
+      } & ModelSelectionPayload)
+    | ({
+          action: typeof WorkAction.RunInProject;
+          projectId: string;
+      } & ModelSelectionPayload)
+    | { action: typeof WorkAction.Reconcile | typeof WorkAction.Cancel }
     | {
           action:
-              | typeof WorkAction.AuthorizeGitRepository
-              | typeof WorkAction.DenyGitRepository;
-          authorizationId: string;
+              | typeof WorkAction.PublishCheckpoint
+              | typeof WorkAction.ReconcilePublication;
+          attemptId: string;
+          checkpointId: string;
+          openDraftPullRequest?: true;
       }
-    | { action: typeof WorkAction.Reconcile | typeof WorkAction.Cancel }
     | { action: typeof WorkAction.Approve; attemptId?: string }
     | {
           action:
               | typeof WorkAction.RequestChanges
               | typeof WorkAction.Answer
+              | typeof WorkAction.Rename
               | typeof WorkAction.AddContext;
           text: string;
           attemptId?: string;
@@ -171,9 +195,14 @@ export type SelectedWorkAction =
       };
 export type WorkCommandPayload = { commandId: string; workId: string } & (
     | { action: typeof WorkAction.Create; text: string }
+    | {
+          action: typeof WorkAction.CreateAndRun;
+          text: string;
+          projectId: string;
+      }
     | ({ expectedVersion: string } & SelectedWorkAction)
 );
 export type ConversationCommandPayload = {
     conversationId: string;
     messageId: string;
-} & ({ text: string } | { text: null; workId: string });
+} & ({ text: string } | { text: null; workId: string; projectId?: string });
