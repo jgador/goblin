@@ -84,6 +84,14 @@ public sealed class GitRepositoryRemoteTests
             await Assert.ThrowsAsync<GitHubFailure>(() => remote.ExecuteAsync(local, broker, GitRepositoryOperationKind.Publish, commit, default));
             await Assert.ThrowsAsync<GitHubFailure>(() => remote.ExecuteAsync(local, broker, GitRepositoryOperationKind.PullRequest, commit, default));
             Assert.DoesNotContain("goblin/work-1", await Git(origin, "for-each-ref", "--format=%(refname)"));
+            Assert.Null(await remote.ReconcileAsync(gitRepository, broker, GitRepositoryOperationKind.Publish, commit, default));
+            var unavailable = new GitHubRepositoryRemote(github, Path.Combine(root, "missing-origin.git"));
+            await Assert.ThrowsAsync<GitHubFailure>(() => unavailable.ReconcileAsync(gitRepository, broker, GitRepositoryOperationKind.Publish, commit, default));
+            // A branch created after the absence check must invalidate the empty lease.
+            await Git(origin, "update-ref", "refs/heads/goblin/work-1", initial);
+            await Assert.ThrowsAsync<GitHubFailure>(() => remote.ExecuteAsync(gitRepository, broker, GitRepositoryOperationKind.Publish, commit, default));
+            Assert.Equal(initial, await Git(origin, "rev-parse", "goblin/work-1"));
+            await Git(origin, "update-ref", "-d", "refs/heads/goblin/work-1");
             await remote.ExecuteAsync(gitRepository, broker, GitRepositoryOperationKind.Publish, commit, default);
             Assert.Equal(initial, await Git(origin, "rev-parse", "main"));
             Assert.Equal(changed, await Git(origin, "rev-parse", "goblin/work-1"));

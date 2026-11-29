@@ -939,11 +939,12 @@ function render(preserveMounted = false, forceSelect = false) {
     const savedRun = changesWorkId
         ? work?.attempts.findLast(runCheckpoint)
         : undefined;
+    const savedCheckpointId = savedRun && runCheckpoint(savedRun);
     const latestRun = work?.attempts.at(-1);
     const review = reviewableResult(work);
     workChanges.setWork(
         changesWorkId,
-        savedRun && runCheckpoint(savedRun),
+        savedCheckpointId,
         work?.attempts.map((run) => run.id),
         savedRun?.id,
         !!latestRun?.target.repository &&
@@ -1006,6 +1007,9 @@ function render(preserveMounted = false, forceSelect = false) {
                 activityOpen,
                 showChanges: !!changesWorkId,
                 changesOpen: workChanges.isOpen,
+                changesStale: workChanges.isReviewStale(
+                    review ? latestRun?.checkpointId : savedCheckpointId,
+                ),
                 reviewedCheckpointId: workChanges.reviewedCheckpointId,
                 changesPreviewOpen: workChanges.isPreviewing,
                 conversationsOpen,
@@ -1534,7 +1538,10 @@ document.addEventListener("click", async (event) => {
     if (action === "cancel") await command({ action: WorkAction.Cancel });
     if (action === "approve") {
         const result = reviewableResult(work);
-        if (result)
+        if (
+            result &&
+            !workChanges.isReviewStale(work?.attempts.at(-1)?.checkpointId)
+        )
             await command({
                 action: WorkAction.Approve,
                 attemptId: result.attemptId,

@@ -79,6 +79,8 @@ on narrow screens. When the panes are side by side, drag their divider or focus 
 use the arrow keys to resize Changes. Your browser remembers the width across Work
 items. Choose **Reset width** in the Changes header to restore the default.
 Close the full diff or press **Escape** while reviewing to return to the summary.
+If a newer result arrives, **Changes** marks the open diff as out of date. Close it
+before approving. Open **Review changes** to see the current saved diff.
 **All files** shows a continuous review, **By file** lets you select a path, and
 **Wrap lines** fits long lines within the diff.
 Expand a file or load more lines to read longer diffs. The

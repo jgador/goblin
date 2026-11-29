@@ -85,6 +85,7 @@ public interface IGitRepositoryRemote
 
     Task<GitRepositoryOperationResult> ExecuteAsync(GitRepositoryChange gitRepository, string directory, GitRepositoryOperationKind operation, string commit, CancellationToken token);
 
+    // For remote writes, null means the lookup completed without finding a matching effect. A failed lookup throws.
     Task<GitRepositoryOperationResult?> ReconcileAsync(GitRepositoryChange gitRepository, string directory, GitRepositoryOperationKind operation, string commit, CancellationToken token);
 }
 

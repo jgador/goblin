@@ -123,7 +123,9 @@ public sealed class WorkspaceCheckpointPublisher
             }
             string directory = DirectoryFor(id);
             GitRepositoryOperationResult? result = null;
-            if (Directory.Exists(Path.Combine(directory, "repository.git")))
+            GitRepositoryOperationState outcome = GitRepositoryOperationState.Uncertain;
+            if (!_evidence.HasExternalLaunch(id)) outcome = GitRepositoryOperationState.Failed;
+            else if (Directory.Exists(Path.Combine(directory, "repository.git")))
             {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(30));
@@ -131,12 +133,12 @@ public sealed class WorkspaceCheckpointPublisher
                 {
                     await LoadAsync(id, deadline.Token);
                     result = await _remote.ReconcileAsync(publication.Repository, directory, publication.Kind, publication.Commit, deadline.Token);
+                    if (result is not null) outcome = GitRepositoryOperationState.Succeeded;
+                    else if (_evidence.ExternalProcessStopped(id)) outcome = GitRepositoryOperationState.Failed;
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                catch { /* A lost response cannot authorize another write. */ }
+                catch { /* Keep the outcome uncertain when the remote check fails. */ }
             }
-            GitRepositoryOperationState outcome = result is not null ? GitRepositoryOperationState.Succeeded :
-                _evidence.ExternalProcessStopped(id) ? GitRepositoryOperationState.Failed : GitRepositoryOperationState.Uncertain;
             await FinishAsync(id, outcome, result?.Url, token);
         }
         finally { _gate.Release(); }

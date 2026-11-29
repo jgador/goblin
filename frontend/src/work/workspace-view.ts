@@ -152,6 +152,7 @@ type WorkspaceViewInput = {
     activityOpen: boolean;
     showChanges: boolean;
     changesOpen: boolean;
+    changesStale: boolean;
     reviewedCheckpointId?: string;
     changesPreviewOpen: boolean;
     conversationsOpen: boolean;
@@ -186,6 +187,7 @@ export function renderWorkspace(input: WorkspaceViewInput) {
         activityOpen,
         showChanges,
         changesOpen,
+        changesStale,
         reviewedCheckpointId,
         changesPreviewOpen,
         conversationsOpen,
@@ -595,12 +597,15 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                 <div class="publication-actions">${publicationActions}</div>
                 </div>`
             : "";
+        const staleNotice = changesStale
+            ? '<p id="stale-diff-notice" class="changes-review-notice" role="status">This diff is out of date. Close it to continue reviewing.</p>'
+            : "";
         const reviewArea = review
             ? `<section class="review-decision" aria-labelledby="review-heading"><h2 id="review-heading">Review result</h2>
                 ${completionNote ? `<p id="${completionNote}" class="review-completion-note">Completing this Work deletes its local workspace files.</p>` : ""}
                 ${pending && !showPublication ? `<p class="review-completion-note" role="status">${e(publishingStatus)}</p>` : ""}
                 <div id="result-review-actions" class="review-actions">
-                    ${button("approve", "Approve & complete", !item.projectId, !!pending, completionNote)}
+                    ${button("approve", "Approve & complete", !item.projectId, !!pending || changesStale, changesStale ? "stale-diff-notice" : completionNote)}
                     ${showPublication ? "" : checkOutcome}
                 </div>
                 </section>`
@@ -632,7 +637,7 @@ export function renderWorkspace(input: WorkspaceViewInput) {
                 </div>
                 <div class="work-composer">${composer("work", reply, w)}</div>
             </section>
-            <div id="work-changes-host" ${changesOpen ? "" : "hidden"}>${publication}</div>
+            <div id="work-changes-host" ${changesOpen ? "" : "hidden"}>${staleNotice}${publication}</div>
         </div>`;
     }
 

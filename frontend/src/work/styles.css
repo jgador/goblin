@@ -781,7 +781,9 @@ summary.work-disclosure {
 .work-changes-body { display: flex; flex: 1; min-height: 0; background: var(--canvas); }
 .work-changes-footer { flex: none; border-top: 1px solid var(--border); background: var(--paper); }
 .work-changes-footer:empty { display: none; }
-.changes-publication { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; padding: 10px 20px max(10px, env(safe-area-inset-bottom)); }
+.changes-publication, .changes-review-notice { padding: 10px 20px max(10px, env(safe-area-inset-bottom)); }
+.changes-publication { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
+.changes-review-notice { font-size: 13px; line-height: 1.5; }
 .publication-status { flex: 1 1 12rem; color: var(--muted); }
 .publication-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .publication-actions:empty { display: none; }
@@ -879,7 +881,7 @@ summary.work-disclosure {
     .selected-work-header .icon-button { min-height: 40px; min-width: 40px; }
 }
 @container (max-width: 640px) {
-    .work-changes-header, .work-changes-toolbar, .changes-publication { padding-inline: 12px; }
+    .work-changes-header, .work-changes-toolbar, .changes-publication, .changes-review-notice { padding-inline: 12px; }
     .diff-files { padding-inline: 12px; }
     .diff-by-file { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
     .diff-file-nav { display: none; }

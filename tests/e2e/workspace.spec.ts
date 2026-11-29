@@ -448,6 +448,7 @@ test("Changes follows new checkpoints while the list control keeps it hidden whe
         return route.fulfill({
             json: {
                 checkpoint: {
+                    id: work.checkpointId,
                     repository: "owner/project",
                     branch: "goblin/work-4",
                     commitSha: "a".repeat(40),
@@ -492,13 +493,28 @@ test("Changes follows new checkpoints while the list control keeps it hidden whe
     await expect(diff).toBeVisible();
     work.checkpointId = "12";
     work.description = "Review the updated checklist";
+    work.status = "NeedsAttention";
+    work.attention = { reason: "ResultReview" };
     await refreshWorkspace(page);
     await expect(
         page.getByRole("heading", { name: work.description, exact: true }),
     ).toBeVisible();
     expect(patchReads).toBe(2);
+    const approval = page.getByRole("button", { name: "Approve & complete" });
+    const staleNotice = page
+        .getByRole("region", { name: "Changes", exact: true })
+        .getByRole("status");
+    await expect(staleNotice).toHaveText(
+        "This diff is out of date. Close it to continue reviewing.",
+    );
+    await expect(approval).toBeDisabled();
+    await expect(approval).toHaveAccessibleDescription(
+        await staleNotice.innerText(),
+    );
+    await page.screenshot({ path: test.info().outputPath("stale-diff.png") });
     await page.getByRole("button", { name: "Close diff" }).click();
     await expect(diff).toBeHidden();
+    await expect(approval).toBeEnabled();
     await expect(preview.getByText("+2")).toBeVisible();
     await expect(reviewEntry).toBeFocused();
     expect(patchReads).toBe(3);

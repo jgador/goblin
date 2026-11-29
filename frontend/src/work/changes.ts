@@ -45,14 +45,17 @@ export class WorkChangesPanel {
         previewCheckpointId?: string;
         loadedCheckpointId?: string;
     };
-    private reviewedCheckpoint?: string;
     private files: DiffFile[] = [];
     private fileIndex = 0;
     private byFile = false;
     private restoreReviewFocus = false;
 
     get reviewedCheckpointId() {
-        return this.reviewedCheckpoint;
+        return this.isOpen ? this.selected?.loadedCheckpointId : undefined;
+    }
+
+    isReviewStale(checkpointId?: string) {
+        return this.isOpen && this.reviewedCheckpointId !== checkpointId;
     }
 
     constructor(private readonly request: <T>(path: string) => Promise<T>) {
@@ -269,7 +272,6 @@ export class WorkChangesPanel {
             return true;
         }
         this.selected.reviewOpener = opener;
-        this.reviewedCheckpoint = this.selected.loadedCheckpointId;
         this.fileIndex = 0;
         this.byFile = false;
         this.toolbar.hidden = false;
@@ -305,7 +307,6 @@ export class WorkChangesPanel {
     ) {
         const newWork = this.workId !== workId;
         const newCheckpoint = this.checkpointId !== checkpointId;
-        if (newWork || newCheckpoint) this.reviewedCheckpoint = undefined;
         if (newWork) {
             this.hide();
             this.selected = undefined;

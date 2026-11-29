@@ -14,8 +14,12 @@ at the bottom of **Changes**.
 The command identifies the saved checkpoint and records the requested GitHub operation.
 Goblin reads the exact commit from the suspended Work's retained workspace and uses the
 repository broker to publish. A draft PR uses a confirmed push of the same commit.
-If a response is lost, **Check publication outcome** checks GitHub before another
-publication can be accepted. The successful push remains recorded if opening the PR fails.
+If a response is lost, choose **Check publication outcome**. An unavailable GitHub
+lookup keeps publication pending. For a first push, once the original operation has
+stopped and GitHub confirms the branch is absent, choose **Push branch** again to
+publish the saved local checkpoint. Git rejects the push if a different commit has
+appeared on that branch in the meantime. A confirmed push stays recorded if opening
+the PR fails.
 
 ## Choose a project for existing Work
 

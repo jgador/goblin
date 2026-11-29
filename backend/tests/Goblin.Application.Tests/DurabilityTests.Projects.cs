@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -8,6 +9,8 @@ using Goblin.Application.Work;
 using Goblin.Contracts;
 using Goblin.Contracts.Runtime;
 using Goblin.Core.Work;
+using Goblin.Persistence;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -110,6 +113,67 @@ public sealed partial class DurabilityTests
             Assert.Equal(GitRepositoryOperationState.Succeeded, effect.State);
             Assert.Equal(checkpoint.CommitSha, effect.Commit);
         });
+        Assert.Equal(2, fixture.Remote.Calls);
+        Assert.Equal(1, fixture.Runtime.Starts[attempt]);
+    }
+
+    [DatabaseFact]
+    public async Task UnreachableRemoteKeepsPublicationPendingUntilAbsenceIsConfirmed()
+    {
+        await using Fixture fixture = await Fixture.CreateAsync();
+        await EnableHandoffGitRepository(fixture);
+        long id = NextId();
+        await fixture.Apply(new(NextId(), id, WorkAction.CreateAndRun) { Text = "Update the project", ProjectId = 22 });
+        WorkView running = await fixture.Until(id, x => x.Work.Attempts[^1].Status == AttemptStatus.Starting);
+        long attempt = running.Work.Attempts[^1].Id;
+        WorkspaceCheckpoint checkpoint = await fixture.SaveCheckpoint(running.Work);
+        fixture.Runtime.Observations[attempt] = new(ObservationKind.Result, Text: "Saved result") { CheckpointId = checkpoint.Id };
+        await fixture.Reconcile(id, attempt);
+        WorkView review = await fixture.Until(id, x => x.Work.Attention?.Reason == AttentionReason.ResultReview &&
+            !x.Work.Attempts[^1].CleanupPending);
+        WorkCommand Publish(long version) => new(NextId(), id, WorkAction.PublishCheckpoint)
+        {
+            ExpectedVersion = version,
+            AttemptId = attempt,
+            CheckpointId = checkpoint.Id
+        };
+
+        fixture.Publication.Release.SetResult();
+        fixture.Remote.Fail = true;
+        await fixture.Apply(Publish(review.Version));
+        WorkView uncertain = await fixture.Until(id, x => x.Work.History.Any(e => e.Kind == WorkEventKind.CheckpointPublicationUncertain));
+
+        IServiceProvider services = fixture.Host.Services;
+        await using GoblinDbContext db = await services.GetRequiredService<IDbContextFactory<GoblinDbContext>>().CreateDbContextAsync();
+        long operation = await db.GitRepositoryOperations.Where(x => x.CheckpointId == checkpoint.Id).Select(x => x.Id).SingleAsync();
+        string repositoryDirectory = services.GetRequiredService<GitRepositoryBrokerOptions>().Directory;
+        string marker = Path.Combine(repositoryDirectory, "publications", operation.ToString(CultureInfo.InvariantCulture) + ".external");
+        // Previous-boot evidence proves the local process stopped before either lookup.
+        await File.WriteAllLinesAsync(marker, ["previous-fixture-boot", "0"]);
+        WorkspaceCheckpointPublisher publisher = services.GetRequiredService<WorkspaceCheckpointPublisher>();
+        GitRepositoryOperationStore operations = services.GetRequiredService<GitRepositoryOperationStore>();
+        fixture.Remote.Reconcile = _ => Task.FromException<GitRepositoryOperationResult?>(new IOException("GitHub unavailable"));
+        await publisher.ReconcileAsync(operation, default);
+
+        Assert.Equal(GitRepositoryOperationState.Uncertain, Assert.Single(await operations.EffectsAsync([id], default)).State);
+        ApplicationFailure blocked = await Assert.ThrowsAsync<ApplicationFailure>(() => fixture.Apply(Publish(uncertain.Version)));
+        Assert.Equal("publication_in_progress", blocked.Code);
+
+        fixture.Remote.Reconcile = _ => Task.FromResult<GitRepositoryOperationResult?>(null);
+        await publisher.ReconcileAsync(operation, default);
+        Assert.Equal(GitRepositoryOperationState.Failed, Assert.Single(await operations.EffectsAsync([id], default)).State);
+        Assert.Equal(1, fixture.Remote.Calls);
+
+        fixture.Remote.Fail = false;
+        await fixture.Apply(Publish((await fixture.Get(id)).Version));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        GitRepositoryEffect published;
+        do
+        {
+            published = (await operations.EffectsAsync([id], deadline.Token))[^1];
+            if (published.State != GitRepositoryOperationState.Succeeded) await Task.Delay(50, deadline.Token);
+        } while (published.State != GitRepositoryOperationState.Succeeded);
+        Assert.Equal(checkpoint.CommitSha, published.Commit);
         Assert.Equal(2, fixture.Remote.Calls);
         Assert.Equal(1, fixture.Runtime.Starts[attempt]);
     }
