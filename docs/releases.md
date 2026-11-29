@@ -197,8 +197,6 @@ repository, add `ci.yml` before activating protection so `test_results` exists.
   in [website production](../website/production/README.md). This affects only the
   `installation` job, not release publication.
 
-No GitHub Pages configuration, pin-PR permissions, or Azure credentials are needed.
-
 ### Manual Azure installation
 
 Repository automation does not sign in to Azure, deploy Goblin, or create or delete
