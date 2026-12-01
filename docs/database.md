@@ -115,6 +115,11 @@ for the selected roles. Add `--role both` for schema suites. `make database-test
 selects both roles. Report database-dependent skips separately from passing fixture
 tests.
 
+Select the .NET PostgreSQL tests with `--filter 'Category=PostgreSQL'`. The durability,
+persistence, and OAuth fixtures share the configured PostgreSQL server and create and
+drop their own databases. The client-certificate tests connect directly to the configured
+application database and also have `Requires=PostgreSQLClientCertificate`.
+
 Use these commands to run HTTP and browser journeys against a migrated, disposable
 WSL database.
 
@@ -126,6 +131,23 @@ XDG_CONFIG_HOME="$PWD/.artifacts/db-client" \
 ```
 
 These journeys write Work records to the selected database.
+
+#### Run .NET tests in Docker
+
+From the repository root in WSL with Docker running, use `make database-test-docker`.
+The [launcher](../scripts/test-postgres-docker.sh) starts one password-authenticated
+PostgreSQL container for the tagged .NET tests and removes it when the command exits.
+Use the local profile workflow above for the client-certificate tests.
+
+For repeated test runs, start `make database-test-shell` and run tests from the
+`(goblin-postgres)` prompt. The shell provides both PostgreSQL test connections.
+
+```bash
+dotnet test backend/tests/Goblin.Application.Tests --filter 'Category=PostgreSQL'
+```
+
+Type `exit` to remove the container. Each checkout can run one Docker test session at
+a time. The next launch removes an abandoned container owned by that checkout.
 
 #### Manual regression after development recreation
 
@@ -333,6 +355,19 @@ baseline DDL must match Wolverine's own SQL because startup uses `AutoCreate.Non
 [ChatGPT authentication](chatgpt-integration.md). The `schema_migration` journal is
 administrator-only. Wolverine, OpenIddict, and the journal are excluded from product
 scaffolding.
+
+### Handwritten SQL
+
+Prefer EF Core LINQ for queries it can express clearly. Keep PostgreSQL-specific SQL
+in the store or helper that owns the operation. Examples include transaction advisory
+locks, sequence allocation, and selecting the latest setup observation per group with
+`DISTINCT ON`.
+
+Bind variable values with parameterizing EF APIs such as `FromSqlInterpolated` or
+`SqlQuery<T>`, or pass explicit parameters to a fixed SQL template. Use a constant
+statement or fixed template with APIs such as `ExecuteSqlRawAsync`. If an identifier
+must vary, select it from a fixed set of trusted identifiers in code. The EF Core
+`EF1002` build diagnostic rejects direct interpolation into raw SQL APIs.
 
 ### Apply the SQL schema
 

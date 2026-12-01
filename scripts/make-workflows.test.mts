@@ -289,6 +289,32 @@ test("database workflows forward the chosen profile without changing Cargo selec
     }
 });
 
+test("Docker database targets launch the filtered suite or a reusable shell", async () => {
+    const suite = await workflow(["database-test-docker"]);
+    assert.equal(suite.result.status, 0, suite.result.stderr);
+    assert.deepEqual(
+        suite.entries.map((entry) => entry.command),
+        [
+            [
+                "bash",
+                "scripts/test-postgres-docker.sh",
+                "dotnet",
+                "test",
+                "backend/Goblin.slnx",
+                "--nologo",
+                "--results-directory",
+                ".artifacts/postgres-test-docker/results",
+                "--filter",
+                "Category=PostgreSQL&Requires!=PostgreSQLClientCertificate",
+            ],
+        ],
+    );
+
+    const shell = await workflow(["database-test-shell"]);
+    assert.equal(shell.result.status, 0, shell.result.stderr);
+    assert.deepEqual(shell.commands, ["bash scripts/test-postgres-docker.sh"]);
+});
+
 test("the default goal lists shared and included development targets without running tools", async () => {
     const { result, commands } = await workflow([]);
     assert.equal(result.status, 0, result.stderr);

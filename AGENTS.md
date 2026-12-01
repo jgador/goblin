@@ -31,6 +31,10 @@ and skill changes follow the [agent workflow](docs/agent-workflow.md), including
 documentation maintenance policy. Check claims against current code and tests rather
 than old plans or test reports.
 
+Prefer EF Core LINQ. Keep justified PostgreSQL-specific SQL in its owning store or
+helper, bind variable values as parameters, and choose dynamic SQL identifiers from
+a fixed allowlist. See [handwritten SQL guidance](docs/database.md#handwritten-sql).
+
 For execution, recovery, or workspace storage, follow
 [execution hosting](docs/execution-hosting.md) and [workspace lifecycle](docs/workspace-lifecycle.md).
 Environment reads, sets, removals, and forwarding follow
