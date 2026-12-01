@@ -115,9 +115,10 @@ for the selected roles. Add `--role both` for schema suites. `make database-test
 selects both roles. Report database-dependent skips separately from passing fixture
 tests.
 
-Select the .NET PostgreSQL tests with `--filter 'Category=PostgreSQL'`. The test
-fixtures share the configured PostgreSQL server and create and drop their own
-databases. The client-certificate tests also have `Requires=PostgreSQLClientCertificate`.
+Select the .NET PostgreSQL tests with `--filter 'Category=PostgreSQL'`. The durability,
+persistence, and OAuth fixtures share the configured PostgreSQL server and create and
+drop their own databases. The client-certificate tests connect directly to the configured
+application database and also have `Requires=PostgreSQLClientCertificate`.
 
 Use these commands to run HTTP and browser journeys against a migrated, disposable
 WSL database.
