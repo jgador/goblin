@@ -334,6 +334,19 @@ baseline DDL must match Wolverine's own SQL because startup uses `AutoCreate.Non
 administrator-only. Wolverine, OpenIddict, and the journal are excluded from product
 scaffolding.
 
+### Handwritten SQL
+
+Prefer EF Core LINQ for queries it can express clearly. Keep PostgreSQL-specific SQL
+in the store or helper that owns the operation. Examples include transaction advisory
+locks, sequence allocation, and selecting the latest setup observation per group with
+`DISTINCT ON`.
+
+Bind variable values with parameterizing EF APIs such as `FromSqlInterpolated` or
+`SqlQuery<T>`, or pass explicit parameters to a fixed SQL template. Use a constant
+statement or fixed template with APIs such as `ExecuteSqlRawAsync`. If an identifier
+must vary, select it from a fixed set of trusted identifiers in code. The EF Core
+`EF1002` build diagnostic rejects direct interpolation into raw SQL APIs.
+
 ### Apply the SQL schema
 
 Use `make database-migrate` from [daily development](#daily-development).

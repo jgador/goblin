@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -21,6 +22,7 @@ using Goblin.Database;
 using Goblin.Execution;
 using Goblin.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -605,6 +607,32 @@ public sealed partial class DurabilityTests
             if (Fail) throw new InvalidOperationException("private upstream failure");
             return Task.FromResult(Enumerable.Range(0, 12).Select(i => new RuntimeModel(
                 $"id-{i}", $"gpt-test-{i}", $"Test model {i}", "medium", ["low", "medium", "high"], i == 0)).ToArray());
+        }
+    }
+
+    [DatabaseFact]
+    public async Task SetupMemoryRecallBindsRepositoryScopeAsParameters()
+    {
+        var commands = new SetupMemoryCommands();
+        await using Fixture fixture = await Fixture.CreateAsync(commandInterceptor: commands);
+        fixture.Runtime.GitRepositoryExecution = true;
+        fixture.Remote.Reconciled = true;
+        using IServiceScope scope = fixture.Host.Services.CreateScope();
+        GitHubStore settings = scope.ServiceProvider.GetRequiredService<GitHubStore>();
+        await settings.ObserveAsync(new("recall-test", "42", "owner"), Goblin.Contracts.GitHubConnectionStatus.Connected);
+        await settings.SetGitRepositoryAsync(new(22, "owner/repo", "main", true), true, "recall-test");
+        WorkView work = await fixture.StartGitRepositoryWork("owner/repo");
+        AttemptSnapshot attempt = work.Work.Attempts[^1];
+        GitRepositoryGrant grant = attempt.Target.GitRepository!.Grant!;
+        GitRepositorySetupStore memory = scope.ServiceProvider.GetRequiredService<GitRepositorySetupStore>();
+
+        Assert.Empty(await memory.ReadAsync(attempt.Id, default));
+
+        (string? sql, (string Name, object? Value)[]? parameters) = Assert.Single(commands.Reads);
+        foreach (object value in new object[] { grant.GitRepositoryId, grant.ConnectionId, grant.AccountId })
+        {
+            (string Name, object? Value) = Assert.Single(parameters, parameter => Equals(parameter.Value, value));
+            Assert.Contains("@" + Name, sql, StringComparison.Ordinal);
         }
     }
 
@@ -1888,6 +1916,22 @@ public sealed partial class DurabilityTests
         }
     }
 
+    private sealed class SetupMemoryCommands : DbCommandInterceptor
+    {
+        public List<(string Sql, (string Name, object? Value)[] Parameters)> Reads { get; } = [];
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("repository_setup_memory", StringComparison.Ordinal))
+            {
+                (string ParameterName, object? Value)[] parameters = [.. command.Parameters.Cast<DbParameter>().Select(parameter => (parameter.ParameterName, parameter.Value))];
+                Reads.Add((command.CommandText, parameters));
+            }
+            return new(result);
+        }
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         private readonly string _app;
@@ -1895,14 +1939,17 @@ public sealed partial class DurabilityTests
         private readonly string _directory;
         private readonly IGitRepositoryCatalog? _catalog;
         private readonly PersistentSandboxTests.ControlPlane? _sandbox;
+        private readonly DbCommandInterceptor? _commandInterceptor;
 
-        public Fixture(string app, string name, string directory, IGitRepositoryCatalog? catalog, PersistentSandboxTests.ControlPlane? sandbox)
+        public Fixture(string app, string name, string directory, IGitRepositoryCatalog? catalog,
+            PersistentSandboxTests.ControlPlane? sandbox, DbCommandInterceptor? commandInterceptor)
         {
             _app = app;
             _name = name;
             _directory = directory;
             _catalog = catalog;
             _sandbox = sandbox;
+            _commandInterceptor = commandInterceptor;
         }
 
         public Runtime Runtime { get; } = new();
@@ -1912,7 +1959,8 @@ public sealed partial class DurabilityTests
         public PublicationSource Publication { get; } = new();
         public IHost Host { get; private set; } = null!;
 
-        public static async Task<Fixture> CreateAsync(IGitRepositoryCatalog? catalog = null, PersistentSandboxTests.ControlPlane? sandbox = null)
+        public static async Task<Fixture> CreateAsync(IGitRepositoryCatalog? catalog = null,
+            PersistentSandboxTests.ControlPlane? sandbox = null, DbCommandInterceptor? commandInterceptor = null)
         {
             var admin = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(Env.GoblinTestPostgresAdmin));
             var app = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(Env.GoblinTestPostgresApp));
@@ -1937,7 +1985,7 @@ public sealed partial class DurabilityTests
             string? repo = Environment.CurrentDirectory;
             while (repo is not null && !Directory.Exists(Path.Combine(repo, ".git"))) repo = Path.GetDirectoryName(repo);
             if (repo is null) throw new InvalidOperationException("Repository directory not found");
-            var fixture = new Fixture(app.ConnectionString, name, Path.Combine(repo, ".artifacts", "postgres-singular", "durability-tests", name), catalog, sandbox);
+            var fixture = new Fixture(app.ConnectionString, name, Path.Combine(repo, ".artifacts", "postgres-singular", "durability-tests", name), catalog, sandbox, commandInterceptor);
             await fixture.StartAsync();
             using IServiceScope scope = fixture.Host.Services.CreateScope();
             await scope.ServiceProvider.GetRequiredService<ConnectionStore>().ObserveAvailabilityAsync(ConnectionStore.DefaultConnectionId, Goblin.Contracts.ConnectionAvailability.Available);
@@ -1949,6 +1997,8 @@ public sealed partial class DurabilityTests
             HostApplicationBuilder builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
             builder.Logging.ClearProviders();
             builder.Services.AddGoblinPersistence(_app);
+            if (_commandInterceptor is not null)
+                builder.Services.ConfigureDbContext<GoblinDbContext>(options => options.AddInterceptors(_commandInterceptor));
             builder.Services.AddWorkApplication();
             builder.Services.AddSingleton<IWorkTitleGenerator>(Titles);
             builder.Services.AddSingleton<IModelCatalogSource, CatalogSource>();
