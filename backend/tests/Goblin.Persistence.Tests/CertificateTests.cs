@@ -20,6 +20,8 @@ public sealed class PostgresCertificateFactAttribute : FactAttribute
     }
 }
 
+[Trait("Category", "PostgreSQL")]
+[Trait("Requires", "PostgreSQLClientCertificate")]
 public sealed class CertificateTests
 {
     private static NpgsqlConnectionStringBuilder App() => new(Environment.GetEnvironmentVariable(Env.GoblinTestPostgresApp))

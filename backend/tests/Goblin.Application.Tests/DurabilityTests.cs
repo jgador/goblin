@@ -29,17 +29,25 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using Wolverine;
 using Xunit;
+using Xunit.Abstractions;
 using Env = Goblin.Contracts.Configuration.EnvironmentVariables;
 
 namespace Goblin.Application.Tests;
 
-public sealed class DatabaseFactAttribute : FactAttribute
+[Xunit.Sdk.TraitDiscoverer("Goblin.Application.Tests.PostgresTraitDiscoverer", "Goblin.Application.Tests")]
+public sealed class DatabaseFactAttribute : FactAttribute, Xunit.Sdk.ITraitAttribute
 {
     public DatabaseFactAttribute()
     {
         if (Environment.GetEnvironmentVariable(Env.GoblinTestPostgresAdmin) is null || Environment.GetEnvironmentVariable(Env.GoblinTestPostgresApp) is null)
             Skip = "Set PostgreSQL test connections to exercise real durable Work.";
     }
+}
+
+public sealed class PostgresTraitDiscoverer : Xunit.Sdk.ITraitDiscoverer
+{
+    public IEnumerable<KeyValuePair<string, string>> GetTraits(IAttributeInfo traitAttribute) =>
+        [new("Category", "PostgreSQL")];
 }
 
 public sealed partial class DurabilityTests

@@ -115,6 +115,10 @@ for the selected roles. Add `--role both` for schema suites. `make database-test
 selects both roles. Report database-dependent skips separately from passing fixture
 tests.
 
+Select the .NET PostgreSQL tests with `--filter 'Category=PostgreSQL'`. The test
+fixtures share the configured PostgreSQL server and create and drop their own
+databases. The client-certificate tests also have `Requires=PostgreSQLClientCertificate`.
+
 Use these commands to run HTTP and browser journeys against a migrated, disposable
 WSL database.
 
@@ -126,6 +130,23 @@ XDG_CONFIG_HOME="$PWD/.artifacts/db-client" \
 ```
 
 These journeys write Work records to the selected database.
+
+#### Run .NET tests in Docker
+
+From the repository root in WSL with Docker running, use `make database-test-docker`.
+The [launcher](../scripts/test-postgres-docker.sh) starts one password-authenticated
+PostgreSQL container for the tagged .NET tests and removes it when the command exits.
+Use the local profile workflow above for the client-certificate tests.
+
+For repeated test runs, start `make database-test-shell` and run tests from the
+`(goblin-postgres)` prompt. The shell provides both PostgreSQL test connections.
+
+```bash
+dotnet test backend/tests/Goblin.Application.Tests --filter 'Category=PostgreSQL'
+```
+
+Type `exit` to remove the container. Each checkout can run one Docker test session at
+a time. The next launch removes an abandoned container owned by that checkout.
 
 #### Manual regression after development recreation
 

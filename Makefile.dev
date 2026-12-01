@@ -14,7 +14,7 @@ codex-run:
 # =============================================================================
 # Database: selected-profile migration, EF scaffolding, and opt-in tests.
 # =============================================================================
-.PHONY: database-migrate database-scaffold database-test
+.PHONY: database-migrate database-scaffold database-test database-test-docker database-test-shell
 
 # Apply SQL migrations using the selected PostgreSQL profile.
 database-migrate:
@@ -27,6 +27,16 @@ database-scaffold:
 # Run opt-in database integration tests on a development installation.
 database-test:
 	cargo xtask test-postgres --profile "$(DB_PROFILE)"
+
+# Run the tagged .NET PostgreSQL tests in one disposable Docker server.
+database-test-docker:
+	bash scripts/test-postgres-docker.sh dotnet test backend/Goblin.slnx --nologo \
+		--results-directory .artifacts/postgres-test-docker/results \
+		--filter 'Category=PostgreSQL&Requires!=PostgreSQLClientCertificate'
+
+# Open a shell with test connections for repeated .NET test runs.
+database-test-shell:
+	bash scripts/test-postgres-docker.sh
 
 # =============================================================================
 # Relay: an existing Azure HTTPS test gateway for local Goblin development.

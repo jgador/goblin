@@ -28,6 +28,7 @@ public sealed class PostgresFactAttribute : FactAttribute
     }
 }
 
+[Trait("Category", "PostgreSQL")]
 public sealed class PostgresTests
 {
     internal static string ArtifactDirectory => TestDatabase.Artifacts;

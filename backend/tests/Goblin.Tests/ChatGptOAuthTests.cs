@@ -83,6 +83,7 @@ public sealed class ChatGptOAuthTests
     }
 
     [OAuthDatabaseFact]
+    [Trait("Category", "PostgreSQL")]
     public async Task OwnerConsentPkceTokensAndConnectionWideWorkAccessSurviveRestartAndCanBeRevoked()
     {
         await using Database database = await Database.CreateAsync();
@@ -330,6 +331,7 @@ public sealed class ChatGptOAuthTests
     }
 
     [OAuthDatabaseFact]
+    [Trait("Category", "PostgreSQL")]
     public async Task OAuthRejectsWrongCallbacksResourcesProofsScopesAndCrossOriginConsent()
     {
         await using Database database = await Database.CreateAsync();
