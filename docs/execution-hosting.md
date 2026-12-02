@@ -95,8 +95,9 @@ Delivery claims bind the saved message to the active runtime session and operati
 PostgreSQL. The controller relays text-worker claims through the private execution
 journal. Repository workers claim through the capability-authenticated broker and
 report delivery there. An unclaimed message stays available for its original turn.
-A committed claim cannot be repeated. If the turn ends without a receipt, Goblin
-reports an uncertain delivery and retains the context for the user to review.
+A committed claim cannot be repeated. If the turn ends before a message is claimed,
+Goblin reports delivery as unavailable. If a claimed message has no receipt when the
+turn ends, Goblin reports an uncertain delivery. Both retain the saved Work context.
 
 The Codex connection check is separate from Work. Overlapping checks are rejected, and
 Codex account changes are rejected while an attempt holds the connection. Queued Work

@@ -104,9 +104,10 @@ execution decisions stay in the local application. See
 A new DM or mention thread uses the connected Codex account to title the Work, saves the
 original request or question as its **Description**, and starts execution.
 If Goblin cannot generate a title, Slack asks the user to send the request again.
-A standalone status question such as `status?` or `What's the status of this?`
-returns the saved Work state and the latest agent-reported progress with its recorded
-time in UTC. Status questions are read-only.
+In an existing Work thread, a standalone status question such as `status?` or
+`What's the status of this?` returns the saved Work state and the latest
+agent-reported progress with its recorded time in UTC. These status questions are
+read-only.
 Other replies answer a pending input question that already existed when the message
 arrived, or add context. In a channel, mention `@goblin` in the reply.
 Naming an enabled project repository can start isolated repository execution and
