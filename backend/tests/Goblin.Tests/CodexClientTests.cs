@@ -324,6 +324,7 @@ public sealed class CodexClientTests
     [Theory]
     [InlineData("prompt-fail", "prompt_unauthorized")]
     [InlineData("prompt-usage-limit", "prompt_limit_reached")]
+    [InlineData("prompt-api-key-spend-limit", "prompt_limit_reached")]
     [InlineData("prompt-rate-limit", "prompt_limit_reached")]
     [InlineData("prompt-unknown-string-error", "prompt_failed")]
     [InlineData("prompt-unknown-object-error", "prompt_failed")]

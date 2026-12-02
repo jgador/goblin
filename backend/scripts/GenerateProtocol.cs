@@ -377,13 +377,36 @@ internal sealed class ProtocolGenerator
         throw new InvalidOperationException("An untagged union branch needs a title or a single property");
     }
 
+    private static JsonArray MergeAdjacentStringEnums(JsonArray branches)
+    {
+        static bool IsPlainStringEnum(JsonNode? branch) => branch is JsonObject schema
+            && Str(Get(schema, "type")) == "string" && Get(schema, "enum") is JsonArray
+            && schema.All(property => property.Key is "type" or "enum" or "description");
+
+        var merged = new JsonArray();
+        foreach (var branch in branches)
+        {
+            // Upstream can give individual string values their own descriptions.
+            // Keep adjacent enum alternatives in one typed branch ahead of any fallback.
+            if (merged.Count > 0 && IsPlainStringEnum(merged[^1]) && IsPlainStringEnum(branch))
+            {
+                var values = AsArray(Get(merged[^1], "enum"));
+                foreach (var value in AsArray(Get(branch, "enum")))
+                    values.Add(Clone(value));
+            }
+            else
+                merged.Add(Clone(branch));
+        }
+        return merged;
+    }
+
     private JsonNode SelectUnion(JsonNode schema, JsonNode? spec, string context)
     {
         if (spec is not JsonObject specification || specification.Count != 1 || !Has(spec, "variants")
             || Get(spec, "variants") is not JsonObject choices)
             throw new InvalidOperationException("Expected union variants at " + context);
         var key = Has(schema, "oneOf") ? "oneOf" : "anyOf";
-        var branches = AsArray(Get(schema, key));
+        var branches = MergeAdjacentStringEnums(AsArray(Get(schema, key)));
         var discriminator = Discriminator(branches);
         var keyed = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
         foreach (var branch in branches)

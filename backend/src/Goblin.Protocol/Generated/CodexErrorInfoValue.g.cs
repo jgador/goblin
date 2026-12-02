@@ -20,6 +20,15 @@ public enum CodexErrorInfoValue
     [JsonStringEnumMemberName("usageLimitExceeded")]
     UsageLimitExceeded,
 
+    [JsonStringEnumMemberName("apiKeySpendLimitExceeded")]
+    ApiKeySpendLimitExceeded,
+
+    [JsonStringEnumMemberName("projectSpendLimitExceeded")]
+    ProjectSpendLimitExceeded,
+
+    [JsonStringEnumMemberName("organizationSpendLimitExceeded")]
+    OrganizationSpendLimitExceeded,
+
     [JsonStringEnumMemberName("rateLimitExceeded")]
     RateLimitExceeded,
 
@@ -29,8 +38,17 @@ public enum CodexErrorInfoValue
     [JsonStringEnumMemberName("serverOverloaded")]
     ServerOverloaded,
 
+    [JsonStringEnumMemberName("modelNotFound")]
+    ModelNotFound,
+
+    [JsonStringEnumMemberName("policyCapacityUnavailable")]
+    PolicyCapacityUnavailable,
+
     [JsonStringEnumMemberName("cyberPolicy")]
     CyberPolicy,
+
+    [JsonStringEnumMemberName("bioPolicy")]
+    BioPolicy,
 
     [JsonStringEnumMemberName("misalignmentPolicyViolation")]
     MisalignmentPolicyViolation,
@@ -55,4 +73,7 @@ public enum CodexErrorInfoValue
 
     [JsonStringEnumMemberName("other")]
     Other,
+
+    [JsonStringEnumMemberName("inferenceHookDenied")]
+    InferenceHookDenied,
 }

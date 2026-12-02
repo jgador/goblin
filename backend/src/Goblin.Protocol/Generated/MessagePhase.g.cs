@@ -14,6 +14,9 @@ public enum MessagePhase
     [JsonStringEnumMemberName("commentary")]
     Commentary,
 
+    [JsonStringEnumMemberName("partial_answer")]
+    PartialAnswer,
+
     [JsonStringEnumMemberName("final_answer")]
     FinalAnswer,
 }

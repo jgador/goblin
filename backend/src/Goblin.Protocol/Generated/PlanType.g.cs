@@ -62,6 +62,12 @@ public enum PlanType
     [JsonStringEnumMemberName("edu_pro")]
     EduPro,
 
+    [JsonStringEnumMemberName("sci")]
+    Sci,
+
+    [JsonStringEnumMemberName("sci_plus")]
+    SciPlus,
+
     [JsonStringEnumMemberName("unknown")]
     Unknown,
 }

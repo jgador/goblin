@@ -25,6 +25,7 @@ public sealed class AccountJsonConverter : JsonConverter<Account>
             "apiKey" => JsonSerializer.Deserialize<ApiKeyAccount>(ref reader, options)!,
             "chatgpt" => JsonSerializer.Deserialize<ChatGPTAccount>(ref reader, options)!,
             "amazonBedrock" => JsonSerializer.Deserialize<AmazonBedrockAccount>(ref reader, options)!,
+            "gcp" => JsonSerializer.Deserialize<GcpAccount>(ref reader, options)!,
             _ => throw new JsonException("Unknown Account discriminator."),
         };
     }
@@ -40,6 +41,9 @@ public sealed class AccountJsonConverter : JsonConverter<Account>
                 JsonSerializer.Serialize(writer, typed, options);
                 break;
             case AmazonBedrockAccount typed:
+                JsonSerializer.Serialize(writer, typed, options);
+                break;
+            case GcpAccount typed:
                 JsonSerializer.Serialize(writer, typed, options);
                 break;
             default:

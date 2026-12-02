@@ -86,7 +86,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         if (scenario === "hang-initialize") continue;
         initialized = true;
         result(id, {
-            userAgent: "fake-codex/0.161.0",
+            userAgent: "fake-codex/0.173.0",
             codexHome: root,
             platformFamily: "unix",
             platformOs: "linux",
@@ -262,7 +262,7 @@ for await (const line of createInterface({ input: process.stdin })) {
             thread: {
                 id: `test-thread-${++threadNumber}`,
                 ephemeral: params.ephemeral,
-                cliVersion: "0.161.0",
+                cliVersion: "0.173.0",
                 createdAt: 1,
                 updatedAt: 1,
                 cwd: process.cwd(),
@@ -326,6 +326,7 @@ for await (const line of createInterface({ input: process.stdin })) {
                 scenario === "prompt-fail" ||
                 scenario === "prompt-partial-failure" ||
                 scenario === "prompt-usage-limit" ||
+                scenario === "prompt-api-key-spend-limit" ||
                 scenario === "prompt-rate-limit" ||
                 scenario === "prompt-unknown-string-error" ||
                 scenario === "prompt-unknown-object-error" ||
@@ -392,9 +393,11 @@ for await (const line of createInterface({ input: process.stdin })) {
                       ? { futureError: { detail: "PRIVATE-DETAILS" } }
                       : scenario === "prompt-usage-limit"
                         ? "usageLimitExceeded"
-                        : scenario === "prompt-rate-limit"
-                          ? "rateLimitExceeded"
-                          : "unauthorized";
+                        : scenario === "prompt-api-key-spend-limit"
+                          ? "apiKeySpendLimitExceeded"
+                          : scenario === "prompt-rate-limit"
+                            ? "rateLimitExceeded"
+                            : "unauthorized";
             const error = failed
                 ? {
                       message: "Upstream secret THIS-MUST-NOT-LEAK",

@@ -103,7 +103,12 @@ public sealed class PromptRunner
         };
         if (info is StringCodexErrorInfo { Value: CodexErrorInfoValue.Unauthorized } || status == 401)
             return new("prompt_unauthorized", "OpenAI rejected the saved login. Disconnect Codex and sign in again.");
-        if (info is StringCodexErrorInfo { Value: CodexErrorInfoValue.UsageLimitExceeded or CodexErrorInfoValue.RateLimitExceeded } || status == 429)
+        if (info is StringCodexErrorInfo
+            {
+                Value: CodexErrorInfoValue.UsageLimitExceeded or CodexErrorInfoValue.RateLimitExceeded
+                    or CodexErrorInfoValue.ApiKeySpendLimitExceeded or CodexErrorInfoValue.ProjectSpendLimitExceeded
+                    or CodexErrorInfoValue.OrganizationSpendLimitExceeded
+            } || status == 429)
             return new("prompt_limit_reached", "The connected account has reached a usage or rate limit. Check your plan or API billing, then retry later.");
         if (status == 403)
             return new("prompt_access_denied", "The connected account cannot use this model. Check your account's model access and permissions.");
