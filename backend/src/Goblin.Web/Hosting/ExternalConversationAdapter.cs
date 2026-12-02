@@ -53,4 +53,22 @@ internal sealed class ExternalConversationAdapter : IExternalConversations
         using IServiceScope scope = _scopes.CreateScope();
         return await scope.ServiceProvider.GetRequiredService<ExternalConversationStore>().UpdateIsCurrentAsync(installation, update, token);
     }
+
+    public async Task<ExternalSteeringUpdate[]> PendingSteeringUpdatesAsync(ExternalInstallation installation, CancellationToken token)
+    {
+        using IServiceScope scope = _scopes.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<ExternalConversationStore>().PendingSteeringUpdatesAsync(installation, token);
+    }
+
+    public async Task<bool> SteeringUpdateIsCurrentAsync(ExternalInstallation installation, ExternalSteeringUpdate update, CancellationToken token)
+    {
+        using IServiceScope scope = _scopes.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<ExternalConversationStore>().SteeringUpdateIsCurrentAsync(installation, update, token);
+    }
+
+    public async Task SteeringUpdateSentAsync(ExternalInstallation installation, ExternalSteeringUpdate update, CancellationToken token)
+    {
+        using IServiceScope scope = _scopes.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ExternalConversationStore>().SteeringUpdateSentAsync(installation, update, token);
+    }
 }

@@ -54,6 +54,7 @@ public static class ApplicationServices
         services.AddSingleton<WorkspaceCheckpointCoordinator>();
         services.AddScoped<ConversationStore>();
         services.AddScoped<ExternalConversationStore>();
+        services.AddSingleton<ExternalSteeringStore>();
         services.AddSingleton<ExecutionCoordinator>();
         services.AddHostedService<WorkRecovery>();
     }

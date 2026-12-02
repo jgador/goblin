@@ -23,6 +23,13 @@ discarded because it can contain authentication details.
 serialization, cancellation, restart, and shutdown expectations. Model-assisted native
 session resume and live approval prompts are not supported.
 
+Active Work turns receive Slack follow-ups through `turn/steer`. The worker supplies
+the expected runtime thread and turn IDs and
+records delivery only when Codex returns the matching turn ID or the saved message was
+already in that turn's initial context. An unconfirmed response leaves delivery
+uncertain. A saved claim authorizes a single steering request for that turn. See
+[Slack conversations](slack-integration.md#conversations-durability-and-visibility).
+
 ## Model selection and discovery
 
 The Work Start and Retry options select a model and supported reasoning effort. Choices

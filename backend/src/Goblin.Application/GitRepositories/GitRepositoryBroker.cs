@@ -112,13 +112,13 @@ public sealed class GitRepositoryBroker : IGitRepositoryBroker
         finally { gate.Release(); }
     }
 
-    public async Task AuthorizeAsync(long attemptId, string capability, bool write, CancellationToken token)
+    public async Task AuthorizeAsync(long attemptId, string capability, bool write, CancellationToken token, bool requireSandbox = false)
     {
         WorkSnapshot work = await WorkAsync(attemptId, token);
         AttemptSnapshot attempt = work.Attempts[^1];
         if (!_capability.IsValid(capability, work.Id, attempt.Id, attempt.Target.GitRepository!.Grant!.Generation))
             throw new ApplicationFailure("repository_operation_unavailable");
-        if (write && !GitRepositoryAttemptPolicy.AllowsOperations(attempt.Status))
+        if (write && !GitRepositoryAttemptPolicy.AllowsOperations(attempt.Status) || requireSandbox && attempt.ReasoningOnly)
             throw new ApplicationFailure("repository_operation_unavailable");
     }
 

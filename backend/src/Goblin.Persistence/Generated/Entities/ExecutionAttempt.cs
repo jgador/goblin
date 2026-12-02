@@ -64,6 +64,9 @@ public partial class ExecutionAttempt
     [InverseProperty("ExecutionAttempt")]
     public virtual Connection Connection { get; set; } = null!;
 
+    [InverseProperty("SteeringAttempt")]
+    public virtual ICollection<ExternalMessage> ExternalMessages { get; set; } = [];
+
     [InverseProperty("Attempt")]
     public virtual GitRepositoryOperation? GitRepositoryOperation { get; set; }
 

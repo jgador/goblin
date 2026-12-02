@@ -159,7 +159,9 @@ Work PVCs.
   check the updated `work_item.title` and original `work_item.description`.
 - **Slack.** Connect or relink the installation, link an external identity, submit
   a message in a linked thread, and confirm Work and replies appear once. Reply
-  in that thread and confirm it reaches the existing conversation.
+  `status?` while the turn is running and compare the thread reply with the saved
+  Work state and progress. Send a correction and confirm the delivery receipt and
+  the result from the same attempt and turn.
 - **GitHub.** Connect the account, add an accessible test repository as a project,
   and run Work from its board. Review the local checkpoint, open a draft PR, and
   confirm GitHub reports the recorded commit.

@@ -200,5 +200,8 @@ public sealed class SlackTests
         public Task<ExternalWorkUpdate[]> PendingUpdatesAsync(ExternalInstallation installation, CancellationToken token) => throw new InvalidOperationException();
         public Task<bool> UpdateIsCurrentAsync(ExternalInstallation installation, ExternalWorkUpdate update, CancellationToken token) => throw new InvalidOperationException();
         public Task UpdateSentAsync(ExternalInstallation installation, ExternalWorkUpdate update, CancellationToken token) => throw new InvalidOperationException();
+        public Task<ExternalSteeringUpdate[]> PendingSteeringUpdatesAsync(ExternalInstallation installation, CancellationToken token) => throw new InvalidOperationException();
+        public Task<bool> SteeringUpdateIsCurrentAsync(ExternalInstallation installation, ExternalSteeringUpdate update, CancellationToken token) => throw new InvalidOperationException();
+        public Task SteeringUpdateSentAsync(ExternalInstallation installation, ExternalSteeringUpdate update, CancellationToken token) => throw new InvalidOperationException();
     }
 }

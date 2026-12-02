@@ -164,6 +164,18 @@ public sealed class ChatGptHttpTests
         Assert.Equal(0, host.Tokens.Reads);
     }
 
+    [Theory]
+    [InlineData("/internal/repository/1/steering/claim")]
+    [InlineData("/Internal/Repository/1/steering/receipt")]
+    public async Task SteeringBrokerPathsAreHiddenOnThePublicPort(string path)
+    {
+        await using Host host = await Host.CreateAsync();
+        using HttpClient http = host.Client();
+        http.DefaultRequestHeaders.Add("Origin", ChatGptAuthenticationTests.Origin);
+        using HttpResponseMessage response = await http.PostAsync(path, Json("{}"));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
     [Fact]
     public async Task RealSdkDiscoversFullWorkToolsAndDoesNotReuseAuthenticationBetweenRequests()
     {

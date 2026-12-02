@@ -233,10 +233,26 @@ CREATE TABLE public.external_message (
     conversation_message_id bigint REFERENCES public.conversation_message(id),
     work_id bigint REFERENCES public.work_item(id),
     received_at timestamptz NOT NULL DEFAULT now(),
+    steering_state text CHECK (steering_state IN ('Pending', 'Claimed', 'Delivered', 'Unavailable', 'Uncertain')),
+    steering_attempt_id bigint REFERENCES public.execution_attempt(id),
+    steering_turn_number integer CHECK (steering_turn_number > 0),
+    steering_context_id bigint CHECK (steering_context_id > 0),
+    steering_session_reference text,
+    steering_operation_reference text,
+    steering_notified_at timestamptz,
+    CHECK ((steering_state IS NULL) = (steering_attempt_id IS NULL) AND
+           (steering_state IS NULL) = (steering_turn_number IS NULL) AND
+           (steering_state IS NULL) = (steering_context_id IS NULL) AND
+           (steering_session_reference IS NULL) = (steering_operation_reference IS NULL) AND
+           (steering_state NOT IN ('Claimed', 'Delivered', 'Uncertain') OR steering_session_reference IS NOT NULL) AND
+           (steering_state IS NULL OR (state = 'Accepted' AND work_id IS NOT NULL AND body IS NOT NULL))),
     UNIQUE (installation_id, event_id),
     UNIQUE (installation_id, workspace_id, channel_id, message_id)
 );
 CREATE INDEX external_pending ON public.external_message(installation_id, id) WHERE state IN ('Pending', 'PendingLink');
+CREATE INDEX external_steering_pending ON public.external_message(steering_attempt_id, steering_turn_number, id) WHERE steering_state = 'Pending';
+CREATE INDEX external_steering_work ON public.external_message(work_id) WHERE steering_state IN ('Pending', 'Claimed');
+CREATE INDEX external_steering_notification ON public.external_message(installation_id, workspace_id, id) WHERE steering_state IS NOT NULL AND steering_notified_at IS NULL;
 
 -- IDs embedded in Work history have no standalone identity column. Keep them
 -- independent of command/conversation message sequences and execution attempts.

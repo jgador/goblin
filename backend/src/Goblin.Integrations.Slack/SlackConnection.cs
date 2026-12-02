@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Goblin.Contracts.Conversations;
+using Goblin.Contracts.Runtime;
 using Microsoft.Extensions.Hosting;
 
 namespace Goblin.Integrations.Slack;
@@ -126,23 +127,55 @@ public sealed class SlackConnection : BackgroundService
 
     private async Task ProcessAsync(SlackCredentials credentials, CancellationToken token)
     {
+        DateTimeOffset nextDeliveryUpdate = DateTimeOffset.MinValue;
         while (!token.IsCancellationRequested)
         {
+            if (DateTimeOffset.UtcNow >= nextDeliveryUpdate)
+            {
+                await DeliverSteeringUpdatesAsync(credentials, token);
+                nextDeliveryUpdate = DateTimeOffset.UtcNow.AddSeconds(3);
+            }
             ExternalReply? reply = await _conversations.ProcessNextAsync(credentials.Installation, token);
             if (reply is null) { await Task.Delay(500, token); continue; }
             // Acknowledgements confirm acceptance; notifications carry saved outcomes.
+            string work = $"<{_origin}/work?item={reply.WorkId}|Open Work>";
             string text = reply.Kind switch
             {
-                ExternalReplyKind.WorkSaved => $"Saved in Goblin. <{_origin}/work?item={reply.WorkId}|Open Work> to follow progress and respond.",
+                ExternalReplyKind.WorkSaved => $"Saved in Goblin. {work} to follow progress and respond.",
+                ExternalReplyKind.WorkStatus => $"{EscapeExcerpt(reply.Notice!)}\n\n{work} in Goblin.",
+                ExternalReplyKind.ContextSaved => $"Saved to this Work for a future run. {work} to use the saved context.",
+                ExternalReplyKind.FollowUpPending => $"Saved in Goblin. Delivery to the active Codex turn is pending. {work} to follow progress.",
                 ExternalReplyKind.LinkConfirmationRequired => "Linking code received. Return to Goblin’s Settings → Integrations → Slack and select Grant local owner access. Once approved, send me a new DM with your request.",
                 ExternalReplyKind.AccessRequired => "Your Slack identity needs access. In Goblin’s Settings → Integrations → Slack, select Link a Slack identity and complete the confirmation. Then send your request again.",
                 ExternalReplyKind.CommandRejected => "This message could not be applied. Open Goblin to review Work before sending another request.",
                 _ => throw new InvalidOperationException("Unknown conversation reply kind.")
             };
-            if (reply.Notice is { } notice)
-                text += "\n\n" + notice.Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal).Replace(">", "&gt;", StringComparison.Ordinal);
+            if (reply.Kind != ExternalReplyKind.WorkStatus && reply.Notice is { } notice)
+                text += "\n\n" + EscapeExcerpt(notice);
             try { await _api.PostAsync(credentials, reply.ChannelId, reply.ThreadId, text, token); }
             catch (SlackFailure) { /* A reply failure cannot roll back or repeat accepted Work. */ }
+        }
+    }
+
+    internal async Task DeliverSteeringUpdatesAsync(SlackCredentials credentials, CancellationToken token)
+    {
+        if (Installation?.Id != credentials.InstallationId) return;
+        foreach (ExternalSteeringUpdate update in await _conversations.PendingSteeringUpdatesAsync(credentials.Installation, token))
+        {
+            if (!await _conversations.SteeringUpdateIsCurrentAsync(credentials.Installation, update, token)) continue;
+            if (Installation?.Id != credentials.InstallationId) return;
+            string original = $"<https://app.slack.com/archives/{Uri.EscapeDataString(update.ChannelId)}/p{Uri.EscapeDataString(update.MessageId.Replace(".", "", StringComparison.Ordinal))}|Your follow-up>";
+            string work = $"<{_origin}/work?item={update.WorkId}|Open Work>";
+            string text = update.Outcome switch
+            {
+                ExecutionSteeringOutcome.Delivered => $"{original} reached the Codex turn.",
+                ExecutionSteeringOutcome.Unavailable => $"{original} was saved in Goblin. The Codex turn was unavailable for delivery. {work} to use the saved context in a later run.",
+                ExecutionSteeringOutcome.Uncertain => $"{original} was saved in Goblin. Delivery to the Codex turn could not be confirmed. {work} to check progress before following up.",
+                _ => throw new InvalidOperationException("Unknown follow-up delivery outcome.")
+            };
+            try { await _api.PostAsync(credentials, update.ChannelId, update.ThreadId, text, token); }
+            catch (SlackFailure) { continue; }
+            await _conversations.SteeringUpdateSentAsync(credentials.Installation, update, token);
         }
     }
 

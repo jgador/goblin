@@ -54,9 +54,34 @@ public partial class ExternalMessage
     [Column("received_at")]
     public DateTime ReceivedAt { get; set; }
 
+    [Column("steering_state")]
+    public string? SteeringState { get; set; }
+
+    [Column("steering_attempt_id")]
+    public long? SteeringAttemptId { get; set; }
+
+    [Column("steering_turn_number")]
+    public int? SteeringTurnNumber { get; set; }
+
+    [Column("steering_context_id")]
+    public long? SteeringContextId { get; set; }
+
+    [Column("steering_session_reference")]
+    public string? SteeringSessionReference { get; set; }
+
+    [Column("steering_operation_reference")]
+    public string? SteeringOperationReference { get; set; }
+
+    [Column("steering_notified_at")]
+    public DateTime? SteeringNotifiedAt { get; set; }
+
     [ForeignKey("ConversationMessageId")]
     [InverseProperty("ExternalMessages")]
     public virtual ConversationMessage? ConversationMessage { get; set; }
+
+    [ForeignKey("SteeringAttemptId")]
+    [InverseProperty("ExternalMessages")]
+    public virtual ExecutionAttempt? SteeringAttempt { get; set; }
 
     [ForeignKey("WorkId")]
     [InverseProperty("ExternalMessages")]

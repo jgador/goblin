@@ -91,9 +91,8 @@ local owner, and only explicitly linked Slack users act as that owner:
    owner access**.
 
 The linking code is stored only as a hash and is not saved as a conversation message.
-**Remove access** revokes a linked identity. Authorization is checked when a message is
-received and again when its command is applied, so pending messages from a revoked
-identity cannot change Work.
+**Remove access** revokes a linked identity. Goblin checks authorization when it
+receives a message, applies it to Work, and claims it for delivery to Codex.
 
 The Slack project depends on Goblin-owned conversation contracts and adds no Slack
 concepts to the Work core. Repository approval, retries, review, cancellation, and
@@ -105,8 +104,11 @@ execution decisions stay in the local application. See
 A new DM or mention thread uses the connected Codex account to title the Work, saves the
 original request or question as its **Description**, and starts execution.
 If Goblin cannot generate a title, Slack asks the user to send the request again.
-A reply in an existing thread answers the pending input question if there is one,
-or adds context.
+A standalone status question such as `status?` or `What's the status of this?`
+returns the saved Work state and the latest agent-reported progress with its recorded
+time in UTC. Status questions are read-only.
+Other replies answer a pending input question that already existed when the message
+arrived, or add context. In a channel, mention `@goblin` in the reply.
 Naming an enabled project repository can start isolated repository execution and
 place the Work on that project's board. Slack cannot
 enable repositories, approve results, or retry failed Work; ordinary text such as `yes`
@@ -138,6 +140,11 @@ checks committed Work and posts to the original thread:
   approval in Goblin, and separate messages for failures, uncertain execution,
   cleanup failures, and cancellation, with links to the recovery actions. Messages
   use Goblin-owned failure descriptions, never raw runtime errors or credentials.
+- While a turn is starting or running, Goblin saves follow-ups as Work context and
+  reports that delivery is pending. Codex receives the follow-up in the same turn
+  when the runtime can accept it. Slack posts a separate delivery update linked to
+  the original message. If the turn ends or refuses the message, the context is saved
+  for a later run. If delivery is uncertain, check Work progress before following up.
 
 Before posting, Goblin checks the current installation, thread, and the originating
 user's enabled owner grant, and rechecks the current outcome. Superseded outcomes are
@@ -148,11 +155,10 @@ posts stay pending without blocking other notifications, and delivery never star
 retries, approves, or cancels Work.
 
 If Goblin crashes after Slack accepts a post but before the delivery marker is saved,
-the notification can repeat; Work execution does not. Question and result text is
+the notification can repeat; Work execution does not. Status, question, and result text is
 escaped for Slack and limited to 3,000 characters. The model does not decide when
-notifications are sent. Rich artifact sharing and progress commentary are not sent.
-Follow-ups sent while a turn is running do not reach the running agent; see
-[issue #54](https://github.com/jgador/goblin/issues/54).
+notifications are sent. Progress is shared in response to a status question. Rich
+artifact sharing is unavailable.
 
 Runtime tokens are encrypted with AES-256-GCM under the deployment's private data
 directory (`slack/`), with a locally generated key and owner-only file permissions. Back
@@ -165,8 +171,8 @@ Run `make test` and the relevant browser checks; PostgreSQL tests are opt-in, so
 their results separately. These tests do not show current Slack service behavior or
 authenticated model execution. Live acceptance should cover app authorization and
 installation, tokens working after setup logout and restart, identity linking, DM and
-channel-mention execution, question and outcome delivery, and administrator-approval
-recovery.
+channel-mention execution, status replies, live follow-up delivery, question and outcome
+delivery, and administrator-approval recovery.
 
 See [Work lifecycle](work-lifecycle.md) and the [architecture guide](architecture.md).
 

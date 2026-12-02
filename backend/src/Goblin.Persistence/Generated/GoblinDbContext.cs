@@ -148,10 +148,18 @@ public partial class GoblinDbContext : DbContext
 
             entity.HasIndex(e => new { e.InstallationId, e.Id }, "external_pending").HasFilter("(state = ANY (ARRAY['Pending'::text, 'PendingLink'::text]))");
 
+            entity.HasIndex(e => new { e.InstallationId, e.WorkspaceId, e.Id }, "external_steering_notification").HasFilter("((steering_state IS NOT NULL) AND (steering_notified_at IS NULL))");
+
+            entity.HasIndex(e => new { e.SteeringAttemptId, e.SteeringTurnNumber, e.Id }, "external_steering_pending").HasFilter("(steering_state = 'Pending'::text)");
+
+            entity.HasIndex(e => e.WorkId, "external_steering_work").HasFilter("(steering_state = ANY (ARRAY['Pending'::text, 'Claimed'::text]))");
+
             entity.Property(e => e.ReceivedAt).HasDefaultValueSql("now()");
             entity.Property(e => e.State).HasDefaultValueSql("'Pending'::text");
 
             entity.HasOne(d => d.ConversationMessage).WithMany(p => p.ExternalMessages).HasConstraintName("external_message_conversation_message_id_fkey");
+
+            entity.HasOne(d => d.SteeringAttempt).WithMany(p => p.ExternalMessages).HasConstraintName("external_message_steering_attempt_id_fkey");
 
             entity.HasOne(d => d.Work).WithMany(p => p.ExternalMessages).HasConstraintName("external_message_work_id_fkey");
         });

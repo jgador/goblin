@@ -122,9 +122,10 @@ internal static class WebServices
         builder.Services.AddSingleton(new WorkPatchFiles(Path.Combine(workspace.DataDirectory, "work-diffs")));
         builder.Services.AddSingleton<WorkspaceCheckpoints>();
         builder.Services.AddSingleton<IWorkspaceCheckpoints>(services => services.GetRequiredService<WorkspaceCheckpoints>());
-        IExecutionHost executionHost = new LocalTextHost(new(
+        var executionHost = new LocalTextHost(new(
             Path.Combine(workspace.DataDirectory, "executions"), workspace.CodexHome, runtimeOptions.Command,
             typeof(GoblinApplication).Assembly.Location));
+        if (options.ExecutionHost is null) builder.Services.AddSingleton<ILocalExecutionSteering>(executionHost);
         builder.Services.AddSingleton<IGitRepositoryRemote>(services => options.GitRepositoryRemote ??
             new GitHubRepositoryRemote(services.GetRequiredService<GitHubConnection>()));
         builder.Services.AddSingleton<IGitRepositoryCatalog>(services => services.GetRequiredService<GitHubConnection>());

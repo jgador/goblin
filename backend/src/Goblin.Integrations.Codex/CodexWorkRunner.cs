@@ -20,7 +20,8 @@ public sealed class CodexWorkRunner
     public CodexWorkRunner(CodexClient codex) => _codex = codex;
 
     public async Task<ExecutionObservation> RunAsync(WorkSnapshot work, bool gitRepositoryChanges,
-        Func<ExecutionObservation, Task> progress, CancellationToken token, GitRepositorySetupMemory[]? setupMemory = null)
+        Func<ExecutionObservation, Task> progress, CancellationToken token, GitRepositorySetupMemory[]? setupMemory = null,
+        IExecutionSteeringChannel? steering = null)
     {
         var transcript = new CodexTurnTranscript(128, 64000, "\n", countSeparators: false,
             trimResult: false, progressLimit: 4000,
@@ -99,18 +100,21 @@ public sealed class CodexWorkRunner
             transcript.SetTurn(started.Turn.Id);
             var session = new ExecutionSession(thread.Model, transcript.ThreadId!, transcript.TurnId!);
             await progress(new(ObservationKind.Running, session) { TurnNumber = work.Attempts[^1].TurnNumber });
+            var activeTurn = new ExecutionSteeringTurn(work.Id, work.Attempts[^1].Id, work.Attempts[^1].TurnNumber, transcript.ThreadId!, transcript.TurnId!);
             Task<string> completed = transcript.Completion.Task.WaitAsync(TimeSpan.FromMinutes(30), token);
             string? reported = null;
             while (!completed.IsCompleted)
             {
                 await Task.WhenAny(completed, Task.Delay(TimeSpan.FromSeconds(1), token));
                 token.ThrowIfCancellationRequested();
+                if (completed.IsCompleted) break;
                 string? next = transcript.LatestProgress;
                 if (!string.IsNullOrWhiteSpace(next) && next != reported)
                 {
                     await progress(new(ObservationKind.Running, session, next) { TurnNumber = work.Attempts[^1].TurnNumber });
                     reported = next;
                 }
+                if (steering is not null) await DeliverFollowUpAsync(steering, activeTurn, work.Messages, completed, token);
             }
             string text = await completed;
             CodexWorkResult output = CodexWorkResults.Read(text, gitRepositoryChanges);
@@ -136,5 +140,42 @@ public sealed class CodexWorkRunner
                 try { await _codex.RequestAsync<TurnInterruptParams, TurnInterruptResponse>("turn/interrupt", new() { ThreadId = threadId, TurnId = turnId }); }
                 catch { _codex.Fail(); }
         }
+    }
+
+    private async Task DeliverFollowUpAsync(IExecutionSteeringChannel channel, ExecutionSteeringTurn turn,
+        WorkMessage[] initialContext, Task completed, CancellationToken token)
+    {
+        ExecutionSteeringMessage? message;
+        using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
+        {
+            deadline.CancelAfter(TimeSpan.FromSeconds(2));
+            try { message = await channel.TakeAsync(turn, deadline.Token); }
+            catch (Exception) when (!token.IsCancellationRequested) { return; }
+        }
+        if (message is null) return;
+
+        ExecutionSteeringOutcome outcome = ExecutionSteeringOutcome.Unavailable;
+        if (initialContext.Any(item => item.Id == message.ContextId)) outcome = ExecutionSteeringOutcome.Delivered;
+        else if (!completed.IsCompleted)
+        {
+            try
+            {
+                TurnSteerResponse response = await _codex.SteerAsync(new()
+                {
+                    ThreadId = turn.SessionReference,
+                    ExpectedTurnId = turn.OperationReference,
+                    ClientUserMessageId = FormattableString.Invariant($"goblin-follow-up-{message.Id}"),
+                    Input = [new TextUserInput { Text = message.Text }]
+                }, token);
+                outcome = response.TurnId == turn.OperationReference ? ExecutionSteeringOutcome.Delivered : ExecutionSteeringOutcome.Uncertain;
+            }
+            catch (IntegrationFailure failure) when (failure.Code == "codex_request_failed") { }
+            catch (IntegrationFailure) { outcome = ExecutionSteeringOutcome.Uncertain; }
+        }
+
+        using var receiptDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        receiptDeadline.CancelAfter(TimeSpan.FromSeconds(2));
+        try { await channel.RecordAsync(new(turn, message.Id, outcome), receiptDeadline.Token); }
+        catch (Exception) when (!token.IsCancellationRequested) { /* A missing receipt cannot authorize another steer. */ }
     }
 }

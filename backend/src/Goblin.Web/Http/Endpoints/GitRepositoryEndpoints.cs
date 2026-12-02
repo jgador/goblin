@@ -23,6 +23,8 @@ internal static class GitRepositoryEndpoints
         app.MapGet("/internal/repository/{attemptId:long}/setup-memory", ReadSetupAsync);
         app.MapPost("/internal/repository/{attemptId:long}/setup-memory", SaveSetupAsync);
         app.MapPost("/internal/repository/{attemptId:long}/checkpoint", CheckpointAsync);
+        app.MapPost("/internal/repository/{attemptId:long}/steering/claim", ClaimSteeringAsync);
+        app.MapPost("/internal/repository/{attemptId:long}/steering/receipt", RecordSteeringAsync);
     }
 
     private static IResult Input(long attemptId, GitRepositoryBroker broker) =>
@@ -57,5 +59,30 @@ internal static class GitRepositoryEndpoints
     {
         WorkspaceCheckpointWrite request = await ApiRequest.ReadBodyAsync<WorkspaceCheckpointWrite>(context.Request, ExecutionFiles.Json);
         return Results.Json(await checkpoints.SaveAsync(attemptId, request.TurnNumber, request.CommitSha, context.RequestAborted), ExecutionFiles.Json);
+    }
+
+    private static async Task<IResult> ClaimSteeringAsync(long attemptId, HttpContext context, ExternalSteeringStore steering)
+    {
+        ExecutionSteeringTurn turn = await ApiRequest.ReadBodyAsync<ExecutionSteeringTurn>(context.Request, ExecutionFiles.Json);
+        ValidateSteeringTurn(attemptId, turn);
+        return await steering.ClaimAsync(turn, context.RequestAborted) is { } message
+            ? Results.Json(message, ExecutionFiles.Json) : Results.NoContent();
+    }
+
+    private static async Task<IResult> RecordSteeringAsync(long attemptId, HttpContext context, ExternalSteeringStore steering)
+    {
+        ExecutionSteeringReceipt receipt = await ApiRequest.ReadBodyAsync<ExecutionSteeringReceipt>(context.Request, ExecutionFiles.Json);
+        ValidateSteeringTurn(attemptId, receipt.Turn);
+        if (receipt.MessageId <= 0 || !System.Enum.IsDefined(receipt.Outcome))
+            throw new ApplicationFailure("repository_operation_unavailable");
+        await steering.RecordAsync(receipt, context.RequestAborted);
+        return Results.NoContent();
+    }
+
+    private static void ValidateSteeringTurn(long attemptId, ExecutionSteeringTurn? turn)
+    {
+        if (turn is null || turn.AttemptId != attemptId || turn.WorkId <= 0 || turn.TurnNumber <= 0 ||
+            turn.SessionReference is not { Length: > 0 and <= 256 } || turn.OperationReference is not { Length: > 0 and <= 256 })
+            throw new ApplicationFailure("repository_operation_unavailable");
     }
 }
