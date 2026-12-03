@@ -118,6 +118,11 @@ public sealed partial class DurabilityTests
         WorkView updated = await fixture.Get(reply.WorkId.Value);
         Assert.Equal(description, updated.Work.Description);
         Assert.Equal("Additional context", Assert.Single(updated.Work.Messages).Text);
+        long attempt = updated.Work.Attempts[^1].Id;
+        fixture.Runtime.Observations[attempt] = new(ObservationKind.Running, new("test-model", "session", "turn"));
+        await fixture.Reconcile(reply.WorkId.Value, attempt);
+        Assert.Null(await scope.ServiceProvider.GetRequiredService<ExternalSteeringStore>()
+            .ClaimAsync(new(reply.WorkId.Value, attempt, 1, "session", "turn"), default));
         await using GoblinDbContext db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<GoblinDbContext>>().CreateDbContextAsync();
         Assert.False(await db.ExternalMessages.AnyAsync(x => x.Body != null && x.Body.Contains(code.Code)));
     }

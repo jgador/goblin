@@ -263,6 +263,7 @@ public sealed partial class ExternalConversationStore
             ExternalConversation? source = await SourceQuery(db, message).SingleOrDefaultAsync(token);
             Conversation conversation;
             WorkView view;
+            ExternalReplyKind replyKind = ExternalReplyKind.WorkSaved;
             if (source is null)
             {
                 if (titleFailure is not null) throw titleFailure;
@@ -300,15 +301,38 @@ public sealed partial class ExternalConversationStore
                 conversation = await db.Conversations.SingleAsync(x => x.Id == source.ConversationId, token);
                 Persistence.Entities.WorkItem row = await db.WorkItems.SingleAsync(x => x.Id == conversation.WorkId, token);
                 WorkSnapshot snapshot = WorkStatePersistence.Snapshot(row);
+                if (ExternalConversationPolicy.IsStatusRequest(message.Body))
+                {
+                    message.State = nameof(ExternalMessageState.Accepted);
+                    message.WorkId = row.Id;
+                    await db.SaveChangesAsync(token);
+                    await transaction.CommitAsync(token);
+                    return new(message.Id, message.ChannelId, message.ThreadId, row.Id, ExternalReplyKind.WorkStatus)
+                    {
+                        Notice = ExternalConversationPolicy.DescribeStatus(snapshot)
+                    };
+                }
                 long commandId = await IdentitySequence.NextAsync(db, IdentityKind.Command, token);
-                WorkCommand command = ExternalConversationPolicy.Continue(snapshot, commandId, row.Id, row.Version, message.Body);
+                WorkCommand command = ExternalConversationPolicy.Continue(snapshot, commandId, row.Id, row.Version, message.Body, message.ReceivedAt);
                 view = await _work.ApplyConversationCommandAsync(db, outbox, command, token);
+                if (command.Action == WorkAction.AddContext && snapshot.Attempts.Length > 0)
+                {
+                    replyKind = ExternalReplyKind.ContextSaved;
+                    if (ExternalConversationPolicy.SteeringTarget(snapshot, message.ReceivedAt) is { } attempt)
+                    {
+                        message.SteeringAttemptId = attempt.Id;
+                        message.SteeringTurnNumber = attempt.TurnNumber;
+                        message.SteeringContextId = view.Work.Messages[^1].Id;
+                        message.SteeringState = nameof(ExternalSteeringState.Pending);
+                        replyKind = ExternalReplyKind.FollowUpPending;
+                    }
+                }
             }
             long messageId = await IdentitySequence.NextAsync(db, IdentityKind.Message, token);
             db.ConversationMessages.Add(new() { Id = messageId, ConversationId = conversation.Id, Body = message.Body, CreatedAt = message.ReceivedAt });
             message.ConversationMessageId = messageId; message.WorkId = view.Work.Id; message.State = nameof(ExternalMessageState.Accepted);
             await outbox.SaveChangesAndFlushMessagesAsync(token);
-            return new(message.Id, message.ChannelId, message.ThreadId, view.Work.Id, ExternalReplyKind.WorkSaved)
+            return new(message.Id, message.ChannelId, message.ThreadId, view.Work.Id, replyKind)
             {
                 Notice = ExternalConversationPolicy.RepositoryNotice(view.Work)
             };

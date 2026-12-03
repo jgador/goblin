@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Goblin.Contracts.Conversations;
+using Goblin.Contracts.Runtime;
 using Goblin.Integrations.Slack;
 using Xunit;
 
@@ -149,6 +150,9 @@ public sealed class SlackApiTests
         public Task<ExternalWorkUpdate[]> PendingUpdatesAsync(ExternalInstallation installation, CancellationToken token) => throw new InvalidOperationException();
         public Task<bool> UpdateIsCurrentAsync(ExternalInstallation installation, ExternalWorkUpdate update, CancellationToken token) => throw new InvalidOperationException();
         public Task UpdateSentAsync(ExternalInstallation installation, ExternalWorkUpdate update, CancellationToken token) => throw new InvalidOperationException();
+        public Task<ExternalSteeringUpdate[]> PendingSteeringUpdatesAsync(ExternalInstallation installation, CancellationToken token) => throw new InvalidOperationException();
+        public Task<bool> SteeringUpdateIsCurrentAsync(ExternalInstallation installation, ExternalSteeringUpdate update, CancellationToken token) => throw new InvalidOperationException();
+        public Task SteeringUpdateSentAsync(ExternalInstallation installation, ExternalSteeringUpdate update, CancellationToken token) => throw new InvalidOperationException();
         public Task QuestionSentAsync(ExternalInstallation installation, ExternalQuestion question, CancellationToken token)
         {
             Deliveries++;
@@ -233,6 +237,39 @@ public sealed class SlackApiTests
         finally { Directory.Delete(directory, true); }
     }
 
+    [Theory]
+    [InlineData(ExecutionSteeringOutcome.Delivered, "reached the Codex turn")]
+    [InlineData(ExecutionSteeringOutcome.Unavailable, "unavailable for delivery")]
+    [InlineData(ExecutionSteeringOutcome.Uncertain, "could not be confirmed")]
+    public async Task FollowUpReceiptUsesOriginatingThreadAndSurvivesAFailedPost(ExecutionSteeringOutcome outcome, string expected)
+    {
+        string directory = Path.Combine(RepositoryDirectory(), ".artifacts", "slack-work-notifications", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var conversations = new Updates([], [new(1, 2, "D123", "123.400001", "123.400002", outcome)]);
+            bool fail = true;
+            string? posted = null;
+            using var api = new SlackApi(new Handler(async request =>
+            {
+                posted = WebUtility.UrlDecode(await request.Content!.ReadAsStringAsync());
+                return Response(fail ? "{\"ok\":false}" : "{\"ok\":true}");
+            }));
+            var store = new SlackCredentialStore(directory);
+            await store.SaveAsync(Credentials, default);
+            using var connection = new SlackConnection(api, store, conversations, "http://localhost:8788");
+            await connection.DeliverSteeringUpdatesAsync(Credentials, default);
+            Assert.Empty(conversations.Delivered);
+            fail = false;
+            await connection.DeliverSteeringUpdatesAsync(Credentials, default);
+            Assert.Equal(1, Assert.Single(conversations.Delivered));
+            Assert.Contains("channel=D123&thread_ts=123.400001&", posted);
+            Assert.Contains("https://app.slack.com/archives/D123/p123400002", posted);
+            Assert.Contains(expected, posted);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
     private static string RepositoryDirectory()
     {
         string? directory = Environment.CurrentDirectory;
@@ -243,7 +280,12 @@ public sealed class SlackApiTests
     private sealed class Updates : IExternalConversations
     {
         private readonly ExternalWorkUpdate[] _updates;
-        public Updates(ExternalWorkUpdate[] updates) => _updates = updates;
+        private readonly ExternalSteeringUpdate[] _steering;
+        public Updates(ExternalWorkUpdate[] updates, ExternalSteeringUpdate[]? steering = null)
+        {
+            _updates = updates;
+            _steering = steering ?? [];
+        }
         public System.Collections.Generic.List<long> Delivered { get; } = [];
         public bool Current { get; set; } = true;
         public Task AcceptAsync(ExternalMessage message, CancellationToken token) => throw new InvalidOperationException();
@@ -256,6 +298,17 @@ public sealed class SlackApiTests
         public Task UpdateSentAsync(ExternalInstallation installation, ExternalWorkUpdate update, CancellationToken token)
         {
             Delivered.Add(update.ConversationId);
+            return Task.CompletedTask;
+        }
+
+        public Task<ExternalSteeringUpdate[]> PendingSteeringUpdatesAsync(ExternalInstallation installation, CancellationToken token) =>
+            Task.FromResult(System.Array.FindAll(_steering, update => !Delivered.Contains(update.Id)));
+
+        public Task<bool> SteeringUpdateIsCurrentAsync(ExternalInstallation installation, ExternalSteeringUpdate update, CancellationToken token) => Task.FromResult(Current);
+
+        public Task SteeringUpdateSentAsync(ExternalInstallation installation, ExternalSteeringUpdate update, CancellationToken token)
+        {
+            Delivered.Add(update.Id);
             return Task.CompletedTask;
         }
     }

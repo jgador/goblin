@@ -8,7 +8,7 @@
     "node": ">=24"
   },
   "dependencies": {
-    "@openai/codex": "0.161.0"
+    "@openai/codex": "0.173.0"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",

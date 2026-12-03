@@ -31,6 +31,7 @@ let acknowledged = false;
 let login: string | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let promptTimer: ReturnType<typeof setTimeout> | undefined;
+let completeSteeredTurn: (() => void) | undefined;
 let threadNumber = 0;
 let reordered: (RequestId | undefined)[] = [];
 let pendingServerRequestRead: RequestId | undefined;
@@ -85,7 +86,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         if (scenario === "hang-initialize") continue;
         initialized = true;
         result(id, {
-            userAgent: "fake-codex/0.161.0",
+            userAgent: "fake-codex/0.173.0",
             codexHome: root,
             platformFamily: "unix",
             platformOs: "linux",
@@ -261,7 +262,7 @@ for await (const line of createInterface({ input: process.stdin })) {
             thread: {
                 id: `test-thread-${++threadNumber}`,
                 ephemeral: params.ephemeral,
-                cliVersion: "0.161.0",
+                cliVersion: "0.173.0",
                 createdAt: 1,
                 updatedAt: 1,
                 cwd: process.cwd(),
@@ -325,6 +326,7 @@ for await (const line of createInterface({ input: process.stdin })) {
                 scenario === "prompt-fail" ||
                 scenario === "prompt-partial-failure" ||
                 scenario === "prompt-usage-limit" ||
+                scenario === "prompt-api-key-spend-limit" ||
                 scenario === "prompt-rate-limit" ||
                 scenario === "prompt-unknown-string-error" ||
                 scenario === "prompt-unknown-object-error" ||
@@ -337,7 +339,8 @@ for await (const line of createInterface({ input: process.stdin })) {
                     ? JSON.stringify({ title })
                     : scenario === "prompt-large"
                       ? "x".repeat(8001)
-                      : scenario === "work-result"
+                      : scenario === "work-result" ||
+                          scenario.startsWith("work-steer")
                         ? JSON.stringify({
                               kind: "result",
                               text: "A proposed Work outcome",
@@ -390,9 +393,11 @@ for await (const line of createInterface({ input: process.stdin })) {
                       ? { futureError: { detail: "PRIVATE-DETAILS" } }
                       : scenario === "prompt-usage-limit"
                         ? "usageLimitExceeded"
-                        : scenario === "prompt-rate-limit"
-                          ? "rateLimitExceeded"
-                          : "unauthorized";
+                        : scenario === "prompt-api-key-spend-limit"
+                          ? "apiKeySpendLimitExceeded"
+                          : scenario === "prompt-rate-limit"
+                            ? "rateLimitExceeded"
+                            : "unauthorized";
             const error = failed
                 ? {
                       message: "Upstream secret THIS-MUST-NOT-LEAK",
@@ -418,11 +423,35 @@ for await (const line of createInterface({ input: process.stdin })) {
                 },
             });
         }
-        if (scenario === "prompt-delayed")
+        if (scenario === "work-steer-included")
+            promptTimer = setTimeout(complete, 2500);
+        else if (scenario.startsWith("work-steer"))
+            completeSteeredTurn = complete;
+        else if (scenario === "prompt-delayed")
             promptTimer = setTimeout(complete, 150);
         else if (scenario !== "prompt-timeout") complete();
         // Deliberately deliver immediate events before the RPC response.
         result(id, { turn: started });
+    } else if (method === "turn/steer" && completeSteeredTurn) {
+        if (
+            params.threadId !== `test-thread-${threadNumber}` ||
+            params.expectedTurnId !== `test-turn-${threadNumber}` ||
+            scenario === "work-steer-rejected"
+        ) {
+            send({
+                id,
+                error: {
+                    code: -32602,
+                    message: "The expected turn is unavailable",
+                },
+            });
+        } else if (scenario === "work-steer-error") {
+            send({ id, error: { code: -32603, message: "Internal error" } });
+        } else if (scenario !== "work-steer-lost") {
+            result(id, { turnId: params.expectedTurnId });
+        }
+        completeSteeredTurn();
+        completeSteeredTurn = undefined;
     } else if (method === "turn/interrupt") {
         clearTimeout(promptTimer);
         result(id, {});

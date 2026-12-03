@@ -14,10 +14,16 @@ public abstract class CodexErrorInfo
     public static CodexErrorInfo ContextWindowExceeded { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.ContextWindowExceeded);
     public static CodexErrorInfo SessionBudgetExceeded { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.SessionBudgetExceeded);
     public static CodexErrorInfo UsageLimitExceeded { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.UsageLimitExceeded);
+    public static CodexErrorInfo ApiKeySpendLimitExceeded { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.ApiKeySpendLimitExceeded);
+    public static CodexErrorInfo ProjectSpendLimitExceeded { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.ProjectSpendLimitExceeded);
+    public static CodexErrorInfo OrganizationSpendLimitExceeded { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.OrganizationSpendLimitExceeded);
     public static CodexErrorInfo RateLimitExceeded { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.RateLimitExceeded);
     public static CodexErrorInfo FlexUnavailable { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.FlexUnavailable);
     public static CodexErrorInfo ServerOverloaded { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.ServerOverloaded);
+    public static CodexErrorInfo ModelNotFound { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.ModelNotFound);
+    public static CodexErrorInfo PolicyCapacityUnavailable { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.PolicyCapacityUnavailable);
     public static CodexErrorInfo CyberPolicy { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.CyberPolicy);
+    public static CodexErrorInfo BioPolicy { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.BioPolicy);
     public static CodexErrorInfo MisalignmentPolicyViolation { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.MisalignmentPolicyViolation);
     public static CodexErrorInfo TooManyDenials { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.TooManyDenials);
     public static CodexErrorInfo InternalServerError { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.InternalServerError);
@@ -26,6 +32,7 @@ public abstract class CodexErrorInfo
     public static CodexErrorInfo ThreadRollbackFailed { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.ThreadRollbackFailed);
     public static CodexErrorInfo SandboxError { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.SandboxError);
     public static CodexErrorInfo Other { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.Other);
+    public static CodexErrorInfo InferenceHookDenied { get; } = new StringCodexErrorInfo(CodexErrorInfoValue.InferenceHookDenied);
 }
 
 public sealed class CodexErrorInfoJsonConverter : JsonConverter<CodexErrorInfo>

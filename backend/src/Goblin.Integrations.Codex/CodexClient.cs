@@ -106,8 +106,14 @@ public sealed partial class CodexClient : IAsyncDisposable
         catch { Fail(child); throw; }
     }
 
-    public async Task<TResult> RequestAsync<TParams, TResult>(string method, TParams parameters,
-        CancellationToken cancellationToken = default)
+    public Task<TResult> RequestAsync<TParams, TResult>(string method, TParams parameters,
+        CancellationToken cancellationToken = default) => RequestCoreAsync<TParams, TResult>(method, parameters, false, cancellationToken);
+
+    internal Task<TurnSteerResponse> SteerAsync(TurnSteerParams parameters, CancellationToken token) =>
+        RequestCoreAsync<TurnSteerParams, TurnSteerResponse>("turn/steer", parameters, true, token);
+
+    private async Task<TResult> RequestCoreAsync<TParams, TResult>(string method, TParams parameters,
+        bool keepProcessOnReplyTimeout, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var id = new RequestId(Interlocked.Increment(ref _nextId));
@@ -121,6 +127,7 @@ public sealed partial class CodexClient : IAsyncDisposable
         }
         using var timeout = new CancellationTokenSource(Options.RequestTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
+        bool sent = false;
         try
         {
             await SendAsync(child, new JSONRPCRequest
@@ -129,14 +136,16 @@ public sealed partial class CodexClient : IAsyncDisposable
                 Method = method,
                 Params = JsonSerializer.SerializeToElement(parameters, ProtocolJson.Options)
             }, linked.Token);
+            sent = true;
             JsonElement result = await completion.Task.WaitAsync(linked.Token);
             return result.Deserialize<TResult>(ProtocolJson.Options) ?? throw new JsonException();
         }
         catch (OperationCanceledException)
         {
-            // A request may already have mutated Codex. Retire it before reusing credentials.
+            // Steering records an uncertain receipt without replaying the request.
+            // Other requests retire the runtime before reusing credentials.
             _pending.TryRemove(id, out _);
-            Fail(child);
+            if (!keepProcessOnReplyTimeout || !sent) Fail(child);
             if (cancellationToken.IsCancellationRequested) throw;
             throw new IntegrationFailure("runtime_timeout", "Codex took too long to respond. Please retry.");
         }
@@ -193,10 +202,15 @@ public sealed partial class CodexClient : IAsyncDisposable
                 {
                     JSONRPCError error = Deserialize<JSONRPCError>(line);
                     if (_pending.TryRemove(error.Id, out Pending? request))
-                        request.Completion.TrySetException(new IntegrationFailure("codex_request_failed",
+                    {
+                        // The pinned server uses invalid request for a missing or non-steerable turn.
+                        string code = request.Method == "turn/steer" && error.Error.Code is not (-32600 or -32601 or -32602)
+                            ? "codex_steering_unconfirmed" : "codex_request_failed";
+                        request.Completion.TrySetException(new IntegrationFailure(code,
                             request.Method == "account/login/start"
                                 ? "Codex could not complete this request. For ChatGPT, check that device-code login is enabled, then retry."
                                 : "Codex could not complete this request. Please retry."));
+                    }
                 }
                 else if (hasId)
                 {

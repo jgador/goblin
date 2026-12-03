@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Goblin.Contracts;
 using Goblin.Contracts.Runtime;
 using Goblin.Core.Work;
+using Goblin.Execution;
 using Goblin.Integrations.Codex;
 using Goblin.Protocol;
 using Goblin.Web;
@@ -233,6 +234,54 @@ public sealed class CodexClientTests
         Assert.Contains(calls, x => x.Contains("turn/interrupt", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("work-steer", ExecutionSteeringOutcome.Delivered)]
+    [InlineData("work-steer-rejected", ExecutionSteeringOutcome.Unavailable)]
+    [InlineData("work-steer-lost", ExecutionSteeringOutcome.Uncertain)]
+    [InlineData("work-steer-error", ExecutionSteeringOutcome.Uncertain)]
+    [InlineData("work-steer-included", ExecutionSteeringOutcome.Delivered)]
+    public async Task TextWorkerCorrelatesSteeringAndPreservesTheTurnResult(string scenario, ExecutionSteeringOutcome expected)
+    {
+        await using Fixture fixture = await Fixture.CreateAsync(scenario);
+        var work = new WorkItem(NextId(), "Explain the build schedule", DateTimeOffset.UtcNow, "Test work");
+        work.Assign(NextId(), DateTimeOffset.UtcNow);
+        long contextId = NextId(), attemptId = NextId(), followUpId = NextId();
+        const string correction = "Focus on the nightly schedule.";
+        bool includedAtStart = scenario == "work-steer-included";
+        if (includedAtStart) work.AddContext(contextId, correction, DateTimeOffset.UtcNow);
+        work.QueueExecution(attemptId, new("codex", NextId()), DateTimeOffset.UtcNow);
+        WorkSnapshot snapshot = work.Snapshot();
+        var turn = new ExecutionSteeringTurn(work.Id, attemptId, 1, "test-thread-1", "test-turn-1");
+        string executions = Path.Combine(fixture.Workspace.DataDirectory, "executions");
+        string directory = Directory.CreateDirectory(Path.Combine(executions, attemptId.ToString(System.Globalization.CultureInfo.InvariantCulture))).FullName;
+        var host = new LocalTextHost(new(executions, fixture.Workspace.CodexHome, "codex", "worker.dll"));
+        var channel = new TextSteeringChannel(directory);
+        Assert.True(await host.TrySendAsync(snapshot, turn, new(followUpId, contextId, correction), default));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        ExecutionObservation result = await new CodexWorkRunner(fixture.Client).RunAsync(snapshot, false,
+            _ => Task.CompletedTask, deadline.Token, steering: channel);
+
+        Assert.Equal(ObservationKind.Result, result.Kind);
+        Assert.Equal("A proposed Work outcome", result.Text);
+        Assert.Equal(new ExecutionSteeringReceipt(turn, followUpId, expected), Assert.Single(await host.ReadReceiptsAsync(snapshot, default)));
+        Assert.Null(await channel.TakeAsync(turn, default));
+        host.RemoveReceipt(snapshot, followUpId);
+        Assert.Empty(await host.ReadReceiptsAsync(snapshot, default));
+        string[] calls = await File.ReadAllLinesAsync(Path.Combine(fixture.Workspace.CodexHome, "prompt-requests.jsonl"));
+        Assert.Single(calls, call => call.Contains("turn/start", StringComparison.Ordinal));
+        string[] steering = [.. calls.Where(call => call.Contains("turn/steer", StringComparison.Ordinal))];
+        if (includedAtStart) Assert.Empty(steering);
+        else
+        {
+            using JsonDocument request = JsonDocument.Parse(Assert.Single(steering));
+            JsonElement parameters = request.RootElement.GetProperty("params");
+            Assert.Equal(turn.SessionReference, parameters.GetProperty("threadId").GetString());
+            Assert.Equal(turn.OperationReference, parameters.GetProperty("expectedTurnId").GetString());
+            Assert.Equal($"goblin-follow-up-{followUpId}", parameters.GetProperty("clientUserMessageId").GetString());
+            Assert.Equal(correction, parameters.GetProperty("input")[0].GetProperty("text").GetString());
+        }
+    }
+
     [Fact]
     public async Task PromptAdapterKeepsImmediateResultProvenanceAndIgnoresOtherThreads()
     {
@@ -275,6 +324,7 @@ public sealed class CodexClientTests
     [Theory]
     [InlineData("prompt-fail", "prompt_unauthorized")]
     [InlineData("prompt-usage-limit", "prompt_limit_reached")]
+    [InlineData("prompt-api-key-spend-limit", "prompt_limit_reached")]
     [InlineData("prompt-rate-limit", "prompt_limit_reached")]
     [InlineData("prompt-unknown-string-error", "prompt_failed")]
     [InlineData("prompt-unknown-object-error", "prompt_failed")]

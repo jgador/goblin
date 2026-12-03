@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Goblin.Contracts.Runtime;
 
 namespace Goblin.Contracts.Conversations;
 
@@ -69,8 +70,14 @@ public enum ExternalReplyKind
     WorkSaved,
     LinkConfirmationRequired,
     AccessRequired,
-    CommandRejected
+    CommandRejected,
+    WorkStatus,
+    ContextSaved,
+    FollowUpPending
 }
+
+public sealed record ExternalSteeringUpdate(long Id, long WorkId, string ChannelId, string ThreadId,
+    string MessageId, ExecutionSteeringOutcome Outcome);
 
 public interface IExternalConversations
 {
@@ -87,6 +94,12 @@ public interface IExternalConversations
     Task<bool> UpdateIsCurrentAsync(ExternalInstallation installation, ExternalWorkUpdate update, CancellationToken token);
 
     Task UpdateSentAsync(ExternalInstallation installation, ExternalWorkUpdate update, CancellationToken token);
+
+    Task<ExternalSteeringUpdate[]> PendingSteeringUpdatesAsync(ExternalInstallation installation, CancellationToken token);
+
+    Task<bool> SteeringUpdateIsCurrentAsync(ExternalInstallation installation, ExternalSteeringUpdate update, CancellationToken token);
+
+    Task SteeringUpdateSentAsync(ExternalInstallation installation, ExternalSteeringUpdate update, CancellationToken token);
 }
 
 public enum ExternalWorkUpdateKind

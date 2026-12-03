@@ -388,6 +388,8 @@ public sealed partial class WorkStore
 
     private static async Task SaveAsync(GoblinDbContext db, IDbContextOutbox outbox, Row row, WorkItem work, DateTimeOffset now, CancellationToken token)
     {
+        if (row.Status is nameof(WorkStatus.InProgress) or nameof(WorkStatus.Cancelling) && row.Status != work.Status.ToString())
+            await ExternalSteeringStore.SettleEndedTurnAsync(db, work.Id, work.Status == WorkStatus.Cancelling, token);
         if (!WorkWorkspace.RetainsVolume(work.Status))
         {
             bool closing = WorkspaceCheckpoints.RetainsPatches(row.Status);

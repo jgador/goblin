@@ -14,7 +14,7 @@ namespace Goblin.Execution;
 // Carries only an attempt capability, never an upstream GitHub credential.
 public static class GitRepositoryClient
 {
-    private static async Task<HttpClient> ClientAsync()
+    internal static async Task<HttpClient> ClientAsync()
     {
         var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         {

@@ -141,6 +141,8 @@ public sealed class ProtocolSerializationTests
     [Theory]
     [InlineData("flexUnavailable", CodexErrorInfoValue.FlexUnavailable)]
     [InlineData("tooManyDenials", CodexErrorInfoValue.TooManyDenials)]
+    [InlineData("apiKeySpendLimitExceeded", CodexErrorInfoValue.ApiKeySpendLimitExceeded)]
+    [InlineData("inferenceHookDenied", CodexErrorInfoValue.InferenceHookDenied)]
     public void NewKnownCodexErrorsKeepTheirTypedRepresentation(string wireValue, CodexErrorInfoValue expected)
     {
         string json = JsonSerializer.Serialize(wireValue);

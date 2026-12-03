@@ -57,7 +57,7 @@ public sealed class WorkerInput
 // tools disabled and receives an allowlisted environment, never DB credentials.
 // Its journal survives the browser and web process. Repository work uses the
 // sandbox host, never this host.
-public sealed class LocalTextHost : IExecutionHost
+public sealed class LocalTextHost : IExecutionHost, ILocalExecutionSteering
 {
     private readonly TextHostOptions _options;
 
@@ -149,12 +149,32 @@ public sealed class LocalTextHost : IExecutionHost
         await ExecutionFiles.ReadAsync<ExecutionObservation>(Path.Combine(directory, "result.json"), token)
             ?? new(ObservationKind.Stopped);
 
-    public Task CleanupAsync(WorkSnapshot work, CancellationToken token)
+    public async Task CleanupAsync(WorkSnapshot work, CancellationToken token)
     {
         // Retain the reservation and result as recovery evidence. Input is a
         // duplicate of persisted context and is no longer needed after capture.
-        File.Delete(Path.Combine(DirectoryFor(work), "input.json"));
-        return Task.CompletedTask;
+        string directory = DirectoryFor(work);
+        if (!Directory.Exists(directory)) return;
+        using FileStream gate = await GateAsync(directory, token);
+        File.Delete(Path.Combine(directory, "input.json"));
+        new TextSteeringChannel(directory).ClearRequests();
+    }
+
+    public bool Supports(WorkSnapshot work) => work.Attempts[^1] is { Target.GitRepository: null } or { ReasoningOnly: true };
+
+    public Task<ExecutionSteeringReceipt[]> ReadReceiptsAsync(WorkSnapshot work, CancellationToken token) =>
+        new TextSteeringChannel(DirectoryFor(work)).ReadReceiptsAsync(token);
+
+    public void RemoveReceipt(WorkSnapshot work, long messageId) => new TextSteeringChannel(DirectoryFor(work)).RemoveReceipt(messageId);
+
+    public async Task<bool> TrySendAsync(WorkSnapshot work, ExecutionSteeringTurn turn, ExecutionSteeringMessage message, CancellationToken token)
+    {
+        string directory = DirectoryFor(work);
+        if (!Directory.Exists(directory)) return false;
+        using FileStream gate = await GateAsync(directory, token);
+        if (File.Exists(Path.Combine(directory, "result.json")) || File.Exists(Path.Combine(directory, "stopped"))) return false;
+        await new TextSteeringChannel(directory).SendAsync(turn, message, token);
+        return true;
     }
 
     public static async Task<FileStream> GateAsync(string directory, CancellationToken token)

@@ -8,6 +8,7 @@
     "ModelListParams", "ModelListResponse",
     "ThreadStartParams", "ThreadStartResponse",
     "TurnStartParams", "TurnStartResponse",
+    "TurnSteerParams", "TurnSteerResponse",
     "TurnInterruptParams", "TurnInterruptResponse",
     "ThreadUnsubscribeParams", "ThreadUnsubscribeResponse",
     "ServerNotification",
@@ -74,6 +75,8 @@
       }
     },
     "TurnStartResponse": ["turn"],
+    "TurnSteerParams": ["clientUserMessageId", "expectedTurnId", "input", "threadId"],
+    "TurnSteerResponse": ["turnId"],
     "Turn": ["error", "id", "items", "status"],
     "TurnError": ["codexErrorInfo", "message"],
     "CodexErrorInfo": {

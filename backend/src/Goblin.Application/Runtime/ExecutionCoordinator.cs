@@ -18,13 +18,18 @@ public sealed class ExecutionCoordinator
     private readonly IdentityStore _identities;
     private readonly IExecutionHost _host;
     private readonly IDispatchFailureJournal _failures;
+    private readonly ExternalSteeringStore _steering;
+    private readonly ILocalExecutionSteering? _localSteering;
 
-    public ExecutionCoordinator(WorkStore store, IdentityStore identities, IExecutionHost host, IDispatchFailureJournal failures)
+    public ExecutionCoordinator(WorkStore store, IdentityStore identities, IExecutionHost host, IDispatchFailureJournal failures,
+        ExternalSteeringStore steering, ILocalExecutionSteering? localSteering = null)
     {
         _store = store;
         _identities = identities;
         _host = host;
         _failures = failures;
+        _steering = steering;
+        _localSteering = localSteering;
     }
 
     public async Task DispatchAsync(DispatchWork command, CancellationToken token)
@@ -90,6 +95,7 @@ public sealed class ExecutionCoordinator
             observation = new(ObservationKind.Uncertain, Failure: attempt.CancellationRequestedAt is not null
                 ? FailureKind.CancellationFailed : FailureKind.HostUnavailable);
         }
+        await RecoverSteeringReceiptsAsync(work, token);
         string[] gitRepositories = observation.Kind == ObservationKind.WorkspaceRequired && attempt.Target.GitRepository is null
             ? await _store.GitRepositorySuggestionsAsync(work, token) : [];
         long decisionId = observation.Kind is ObservationKind.InputRequired or ObservationKind.Paused
@@ -102,12 +108,40 @@ public sealed class ExecutionCoordinator
                 currentAttempt.TurnNumber == attempt.TurnNumber)
                 current.RecordReconciliationCheck(attempt.Id, now);
         }, token);
+        if (observation is { Kind: ObservationKind.Running, Session: { SessionReference: { } session, OperationReference: { } operation } })
+            await RelaySteeringAsync(work, new(work.Id, attempt.Id, attempt.TurnNumber, session, operation), token);
         if (observation.Kind is ObservationKind.Result or ObservationKind.InputRequired or ObservationKind.Failed or ObservationKind.Stopped ||
             observation.Kind == ObservationKind.Paused && observation.ReleaseWorkspace ||
             observation.Kind == ObservationKind.WorkspaceRequired && attempt.Target.GitRepository is null)
             await CleanupAsync(work, token);
         if (observation.Kind == ObservationKind.WorkspaceRequired && attempt.Target.GitRepository is not null)
             await _host.CleanupAsync(work, token);
+    }
+
+    private async Task RecoverSteeringReceiptsAsync(WorkSnapshot work, CancellationToken token)
+    {
+        if (_localSteering?.Supports(work) != true) return;
+        try
+        {
+            foreach (ExecutionSteeringReceipt receipt in await _localSteering.ReadReceiptsAsync(work, token))
+            {
+                await _steering.RecordAsync(receipt, token);
+                _localSteering.RemoveReceipt(work, receipt.MessageId);
+            }
+        }
+        catch (Exception) when (!token.IsCancellationRequested) { /* Retain receipts for recovery. */ }
+    }
+
+    private async Task RelaySteeringAsync(WorkSnapshot work, ExecutionSteeringTurn turn, CancellationToken token)
+    {
+        if (_localSteering?.Supports(work) != true) return;
+        try
+        {
+            if (await _steering.ClaimAsync(turn, token) is { } message &&
+                !await _localSteering.TrySendAsync(work, turn, message, token))
+                await _steering.RecordAsync(new(turn, message.Id, ExecutionSteeringOutcome.Unavailable), token);
+        }
+        catch (Exception) when (!token.IsCancellationRequested) { /* An interrupted handoff cannot be sent again. */ }
     }
 
     private async Task CleanupAsync(WorkSnapshot work, CancellationToken token)

@@ -42,7 +42,8 @@ public static class ExecutionWorker
             try
             {
                 outcome = await new CodexWorkRunner(codex).RunAsync(input.Work, false,
-                    value => { session = value.Session ?? session; return ExecutionFiles.WriteAsync(Path.Combine(directory, "progress.json"), value); }, CancellationToken.None);
+                    value => { session = value.Session ?? session; return ExecutionFiles.WriteAsync(Path.Combine(directory, "progress.json"), value); },
+                    CancellationToken.None, steering: new TextSteeringChannel(directory));
             }
             catch (IntegrationFailure failure)
             {

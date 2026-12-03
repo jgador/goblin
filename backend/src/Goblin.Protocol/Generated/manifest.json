@@ -1,8 +1,8 @@
 {
-  "schemaSha256": "1721ff441dd287e53dafcc099943f9ae73e8bb3a5e92d59adcfe84235318960e",
-  "selectionSha256": "bf492803df803d1c38dd8cb92f4f3eb20c2e79c72b7ff596a7618f151240455e",
-  "schemaFiles": 310,
-  "namedDefinitions": 724,
+  "schemaSha256": "86f8f4e6f67980b528902a2797c5171607c4432269d179a3ed5e3e36dc87fbf1",
+  "selectionSha256": "883f4b29683ee89e7e8a2ac65b8d1de87d5ae6e4003e7929d0244ffb3b506b3e",
+  "schemaFiles": 324,
+  "namedDefinitions": 788,
   "selectedRoots": [
     "AppsInstalledParams",
     "AppsInstalledResponse",
@@ -35,11 +35,13 @@
     "TurnInterruptParams",
     "TurnInterruptResponse",
     "TurnStartParams",
-    "TurnStartResponse"
+    "TurnStartResponse",
+    "TurnSteerParams",
+    "TurnSteerResponse"
   ],
-  "generatedTypes": 124,
+  "generatedTypes": 127,
   "primitiveAliases": {
-    "AbsolutePathBuf": "string",
+    "LegacyAppPathString": "string",
     "ReasoningEffort": "string"
   }
 }

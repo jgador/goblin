@@ -65,13 +65,14 @@ public static class SandboxWorker
                 await diagnostics.EnterAsync(WorkspaceRunStage.RunCodex);
                 await using (var codex = new CodexClient(new() { Home = home, CodexHome = codexHome, Workspace = checkout, Command = "codex", GitRepositoryExecution = true }))
                 {
+                    using var steering = new SandboxSteeringChannel();
                     outcome = await new CodexWorkRunner(codex).RunAsync(work, true, async value =>
                     {
                         bool started = session is null && value.Session is not null;
                         session = value.Session ?? session;
                         Console.WriteLine("GOBLIN_PROGRESS " + JsonSerializer.Serialize(value with { TurnNumber = attempt.TurnNumber }, ExecutionFiles.Json));
                         if (started) await diagnostics.RecordAsync(WorkspaceRunEventKind.RuntimeStarted);
-                    }, CancellationToken.None, memories);
+                    }, CancellationToken.None, memories, steering);
                 }
                 await diagnostics.RecordAsync(WorkspaceRunEventKind.RuntimeReturned);
                 await diagnostics.EnterAsync(WorkspaceRunStage.VerifySetup);

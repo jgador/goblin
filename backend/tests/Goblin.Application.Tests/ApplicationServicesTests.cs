@@ -42,9 +42,10 @@ public sealed class ApplicationServicesTests
     {
         var services = new ServiceCollection();
         services.AddWorkApplication();
-        foreach (System.Type store in new[] { typeof(WorkStore), typeof(IdentityStore), typeof(ConnectionStore), typeof(GitHubStore) })
+        foreach (System.Type store in new[] { typeof(WorkStore), typeof(IdentityStore), typeof(ConnectionStore), typeof(GitHubStore), typeof(ExternalSteeringStore) })
             Assert.Equal(ServiceLifetime.Singleton, services.Single(x => x.ServiceType == store).Lifetime);
-        Assert.Equal(new[] { typeof(WorkStore), typeof(IdentityStore), typeof(IExecutionHost), typeof(IDispatchFailureJournal) },
+        Assert.Equal(new[] { typeof(WorkStore), typeof(IdentityStore), typeof(IExecutionHost), typeof(IDispatchFailureJournal),
+            typeof(ExternalSteeringStore), typeof(ILocalExecutionSteering) },
             typeof(ExecutionCoordinator).GetConstructors().Single().GetParameters().Select(x => x.ParameterType));
         Assert.DoesNotContain(typeof(WorkRecovery).GetConstructors().Single().GetParameters(),
             parameter => parameter.ParameterType == typeof(System.IServiceProvider));
